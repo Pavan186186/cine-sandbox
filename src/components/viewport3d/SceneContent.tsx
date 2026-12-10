@@ -14,12 +14,14 @@ interface SceneContentProps {
   mode: 'editor' | 'viewfinder';
   onGizmoDraggingChange?: (dragging: boolean) => void;
   onFocusClick?: (worldPoint: THREE.Vector3) => void;
+  hasStreetPhotoBackdrop?: boolean;
 }
 
 export const SceneContent: React.FC<SceneContentProps> = ({
   mode,
   onGizmoDraggingChange,
   onFocusClick,
+  hasStreetPhotoBackdrop = false,
 }) => {
   const objects = useSceneStore((s) => s.objects);
   const selectedId = useSceneStore((s) => s.selectedId);
@@ -80,15 +82,20 @@ export const SceneContent: React.FC<SceneContentProps> = ({
 
   return (
     <>
-      {/* Background & Atmospheric Fog */}
-      <color
-        attach="background"
-        args={[environment.skyEnabled || isSatellite ? sunEnv.skyColor : '#0a0b0f']}
-      />
-      {(environment.fogDensity > 0 || isSatellite) && (
+      {/* Background & Atmospheric Fog (transparent when KartaView Street Photo backdrop is active) */}
+      {!hasStreetPhotoBackdrop && !isSatellite && (
+        <color
+          attach="background"
+          args={[environment.skyEnabled ? sunEnv.skyColor : '#0a0b0f']}
+        />
+      )}
+      {!hasStreetPhotoBackdrop && (environment.fogDensity > 0 || isSatellite) && (
         <fogExp2
           attach="fog"
-          args={[sunEnv.fogColor, isSatellite ? Math.max(0.012, environment.fogDensity) : environment.fogDensity]}
+          args={[
+            sunEnv.fogColor,
+            isSatellite ? Math.min(0.0045, Math.max(0.0025, environment.fogDensity * 0.25)) : environment.fogDensity,
+          ]}
         />
       )}
 
@@ -117,12 +124,14 @@ export const SceneContent: React.FC<SceneContentProps> = ({
         </>
       )}
 
-      {/* Real Location 3x3 Satellite Ground Plane + Extruded 3D OSM Buildings */}
+      {/* Real Location 5x5 Satellite Ground + Textured 3D OSM Buildings + Atmospheric Sky */}
       {isSatellite && mode === 'viewfinder' && (
         <RealLocationWorld
           lat={ui.location.lat}
           lng={ui.location.lng}
           syncNonce={ui.buildingSyncNonce}
+          sunEnv={sunEnv}
+          hideEnvironmentGeometry={hasStreetPhotoBackdrop}
         />
       )}
 

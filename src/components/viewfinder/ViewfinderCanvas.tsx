@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { EffectComposer, DepthOfField } from '@react-three/postprocessing';
@@ -12,10 +12,12 @@ import {
   Focus,
   Maximize2,
   Minimize2,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { useSceneStore } from '../../store/useSceneStore';
 import { calculateOptics, formatDistance, SENSOR_PRESETS } from '../../utils/optics';
 import { detectGearInFrame } from '../../utils/smartChecks';
+import { fetchFreeStreetPhoto, FreeStreetPhoto } from '../../utils/streetViewFree';
 import { SceneContent } from '../viewport3d/SceneContent';
 import { AspectRatioId, CameraSceneObject, FilmLutId } from '../../types/scene';
 
@@ -101,12 +103,17 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
   const objects = useSceneStore((s) => s.objects);
   const activeCameraId = useSceneStore((s) => s.activeCameraId);
   const viewfinder = useSceneStore((s) => s.viewfinder);
+  const mapMode = useSceneStore((s) => s.ui.mapMode);
+  const location = useSceneStore((s) => s.ui.location);
   const isPlaying = useSceneStore((s) => s.timeline.isPlaying);
   const setActiveCamera = useSceneStore((s) => s.setActiveCamera);
   const updateObject = useSceneStore((s) => s.updateObject);
   const updateViewfinder = useSceneStore((s) => s.updateViewfinder);
 
   const [focusFlash, setFocusFlash] = useState<string | null>(null);
+  const [streetPhotoEnabled, setStreetPhotoEnabled] = useState(false);
+  const [streetPhoto, setStreetPhoto] = useState<FreeStreetPhoto | null>(null);
+  const [streetPhotoStatus, setStreetPhotoStatus] = useState<string | null>(null);
 
   const cameras = useMemo(
     () => objects.filter((o): o is CameraSceneObject => o.category === 'camera'),
@@ -117,6 +124,52 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
     () => cameras.find((c) => c.id === activeCameraId) ?? cameras[0] ?? null,
     [cameras, activeCameraId]
   );
+
+  // Fetch free KartaView street-level photo when toggled on in Real Location mode
+  useEffect(() => {
+    if (!streetPhotoEnabled || mapMode !== 'satellite' || !activeCamera) {
+      setStreetPhoto(null);
+      setStreetPhotoStatus(null);
+      return;
+    }
+
+    let cancelled = false;
+    setStreetPhotoStatus('Searching street photo...');
+
+    const metersPerDegLng = 111320 * Math.cos((location.lat * Math.PI) / 180);
+    const camLat = location.lat - activeCamera.position[2] / 110574;
+    const camLng = location.lng + activeCamera.position[0] / metersPerDegLng;
+    // Camera faces -Z (North = 0°) when rotation[1] = 0; positive rotation[1] turns left (CCW)
+    const headingDeg = (((-activeCamera.rotation[1] * 180) / Math.PI) % 360 + 360) % 360;
+
+    const timer = window.setTimeout(() => {
+      fetchFreeStreetPhoto(camLat, camLng, headingDeg).then((photo) => {
+        if (cancelled) return;
+        if (photo) {
+          setStreetPhoto(photo);
+          setStreetPhotoStatus(null);
+        } else {
+          setStreetPhoto(null);
+          setStreetPhotoStatus('No street photo here — using 3D Street');
+        }
+      });
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    streetPhotoEnabled,
+    mapMode,
+    location.lat,
+    location.lng,
+    activeCamera?.position[0],
+    activeCamera?.position[2],
+    activeCamera?.rotation[1],
+  ]);
+
+  const hasStreetPhotoBackdrop = streetPhotoEnabled && mapMode === 'satellite' && !!streetPhoto;
 
   const optics = useMemo(() => {
     if (!activeCamera) return null;
@@ -222,6 +275,20 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {mapMode === 'satellite' && (
+            <button
+              onClick={() => setStreetPhotoEnabled((v) => !v)}
+              title="Toggle Free Street-Level Photo Backdrop (KartaView)"
+              className={`px-1.5 py-0.5 rounded font-mono text-[9px] flex items-center gap-1 ${
+                streetPhotoEnabled
+                  ? 'bg-[#38BDF8]/20 text-[#38BDF8] border border-[#38BDF8]/60'
+                  : 'text-[#8B919E] hover:bg-[#2D3039]'
+              }`}
+            >
+              <ImageIcon className="w-2.5 h-2.5" />
+              STREET
+            </button>
+          )}
           <button
             onClick={() => updateViewfinder({ dofEnabled: !viewfinder.dofEnabled })}
             title="Toggle Optical Depth of Field"
@@ -296,15 +363,24 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
 
       {/* Live Optical Canvas Screen */}
       <div className="relative flex-1 w-full h-full bg-black border-x border-[#2D3039] overflow-hidden cursor-crosshair">
-        <div className={`w-full h-full ${lutClass}`}>
+        {/* Optional Free KartaView Real Street-Level Photo Backdrop */}
+        {hasStreetPhotoBackdrop && streetPhoto && (
+          <img
+            src={streetPhoto.url}
+            alt="Street level backdrop"
+            className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${lutClass}`}
+          />
+        )}
+
+        <div className={`relative w-full h-full ${lutClass}`}>
           <Canvas
             shadows
             dpr={[1, 1.5]}
-            gl={{ preserveDrawingBuffer: true, antialias: true }}
+            gl={{ alpha: true, preserveDrawingBuffer: true, antialias: true }}
             onCreated={({ gl }) => {
               if (canvasRef) canvasRef.current = gl.domElement;
             }}
-            camera={{ fov: optics.vFovDeg, near: 0.1, far: 150 }}
+            camera={{ fov: optics.vFovDeg, near: 0.1, far: 300 }}
           >
             <ViewfinderCameraSync
               activeCamera={activeCamera}
@@ -312,9 +388,13 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
               anamorphic={activeCamera.anamorphic}
               isPlaying={isPlaying}
             />
-            <SceneContent mode="viewfinder" onFocusClick={handleFocusClick} />
+            <SceneContent
+              mode="viewfinder"
+              onFocusClick={handleFocusClick}
+              hasStreetPhotoBackdrop={hasStreetPhotoBackdrop}
+            />
 
-            {viewfinder.dofEnabled && optics.bokehScale > 0.15 && (
+            {!hasStreetPhotoBackdrop && viewfinder.dofEnabled && optics.bokehScale > 0.15 && (
               <EffectComposer multisampling={0}>
                 <DepthOfField
                   worldFocusDistance={activeCamera.focusDistance}
@@ -325,6 +405,13 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
             )}
           </Canvas>
         </div>
+
+        {/* Street Photo Status Pill */}
+        {streetPhotoStatus && (
+          <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#1B1D22]/90 border border-[#2D3039] text-[9px] font-mono text-[#8B919E] pointer-events-none">
+            {streetPhotoStatus}
+          </div>
+        )}
 
         {/* Film Grain Overlay */}
         {viewfinder.filmGrain && (
