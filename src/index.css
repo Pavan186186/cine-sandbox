@@ -1,0 +1,100 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: #0c0d10;
+    color: #e4e4e7;
+    font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #14161b;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #2d3240;
+    border-radius: 3px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3f4659;
+  }
+}
+
+/* Custom range slider styling */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: #272b36;
+  height: 4px;
+  border-radius: 2px;
+  outline: none;
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #f59e0b;
+  cursor: pointer;
+  border: 1.5px solid #0c0d10;
+}
+
+input[type='range']::-webkit-slider-thumb:hover {
+  background: #fbbf24;
+}
+
+/* Viewfinder LUT & Monitoring CSS filters */
+.lut-rec709 {
+  filter: none;
+}
+
+.lut-noir {
+  filter: grayscale(100%) contrast(1.38) brightness(0.95);
+}
+
+.lut-teal-orange {
+  filter: contrast(1.18) saturate(1.28) hue-rotate(-8deg) sepia(0.14);
+}
+
+.lut-warm-film {
+  filter: sepia(0.28) contrast(1.08) saturate(1.15) brightness(1.02);
+}
+
+/* Simulated False Color exposure monitor */
+.lut-false-color {
+  filter: contrast(1.6) saturate(3.5) hue-rotate(190deg) invert(0.08);
+}
+
+/* Subtle SVG film grain overlay */
+.film-grain-overlay {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 0);
+  background-size: 3px 3px;
+  mix-blend-mode: overlay;
+  animation: grainShift 0.12s steps(2) infinite;
+}
+
+@keyframes grainShift {
+  0% { transform: translate(0, 0); }
+  50% { transform: translate(-1px, 1px); }
+  100% { transform: translate(1px, -1px); }
+}

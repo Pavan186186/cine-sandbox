@@ -1,0 +1,764 @@
+import { create } from 'zustand';
+import {
+  ActorSceneObject,
+  CameraCut,
+  CameraSceneObject,
+  EnvironmentState,
+  GripSceneObject,
+  Keyframe,
+  KeyframeProperty,
+  LightSceneObject,
+  LocationPresetId,
+  MarkSceneObject,
+  ObjectCategory,
+  ObjectSubType,
+  PropSceneObject,
+  SceneObject,
+  SerializedScene,
+  SetSceneObject,
+  TimelineState,
+  TransformMode,
+  Vec3,
+  ViewfinderSettings,
+  WorkspaceUIState,
+} from '../types/scene';
+import { getDefaultStarterPreset, getLocationPreset } from '../utils/presets';
+import { evaluateSpline } from '../utils/spline';
+
+const STORAGE_KEY = 'cinesandbox-autosave-v1';
+
+let idCounter = 100;
+function nextId(prefix: string): string {
+  idCounter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${idCounter}`;
+}
+
+const defaultPreset = getDefaultStarterPreset();
+
+const DEFAULT_VIEWFINDER: ViewfinderSettings = {
+  aspectRatio: '2.39:1',
+  showMattes: true,
+  showThirds: true,
+  showCrosshair: false,
+  showTelemetry: true,
+  lut: 'rec709',
+  filmGrain: false,
+  falseColor: false,
+  dofEnabled: true,
+};
+
+const DEFAULT_TIMELINE: TimelineState = {
+  duration: 15,
+  fps: 24,
+  currentTime: 0,
+  isPlaying: false,
+  loop: true,
+  keyframes: [],
+  cameraCuts: [],
+};
+
+const DEFAULT_UI: WorkspaceUIState = {
+  gridSnap: false,
+  gridSize: 0.5,
+  transformMode: 'translate',
+  show2DView: true,
+  showViewfinder: true,
+  showTimeline: true,
+  show180Rule: false,
+  showDofOverlay: true,
+  pathEditObjectId: null,
+  shotName: 'SC01_A_MASTER',
+};
+
+function loadSavedState(): Partial<SerializedScene> | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SerializedScene;
+    if (parsed && Array.isArray(parsed.objects) && parsed.objects.length > 0) {
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+const saved = typeof window !== 'undefined' ? loadSavedState() : null;
+
+export interface SceneStoreState {
+  objects: SceneObject[];
+  selectedId: string | null;
+  activeCameraId: string | null;
+  previousCameraId: string | null;
+  environment: EnvironmentState;
+  viewfinder: ViewfinderSettings;
+  timeline: TimelineState;
+  ui: WorkspaceUIState;
+
+  // Object actions
+  selectObject: (id: string | null) => void;
+  setActiveCamera: (id: string) => void;
+  spawnObject: (category: ObjectCategory, subType: ObjectSubType) => string;
+  updateObject: <T extends SceneObject>(id: string, patch: Partial<T>) => void;
+  removeObject: (id: string) => void;
+  duplicateObject: (id: string) => void;
+
+  // Spline waypoint actions
+  addWaypoint: (objectId: string, point: Vec3) => void;
+  updateWaypoint: (objectId: string, index: number, point: Vec3) => void;
+  removeWaypoint: (objectId: string, index: number) => void;
+  clearWaypoints: (objectId: string) => void;
+
+  // Environment & Viewfinder & UI
+  updateEnvironment: (patch: Partial<EnvironmentState>) => void;
+  updateViewfinder: (patch: Partial<ViewfinderSettings>) => void;
+  updateUI: (patch: Partial<WorkspaceUIState>) => void;
+  setTransformMode: (mode: TransformMode) => void;
+  toggleGridSnap: () => void;
+
+  // Timeline actions
+  setCurrentTime: (time: number) => void;
+  togglePlay: () => void;
+  setIsPlaying: (playing: boolean) => void;
+  toggleLoop: () => void;
+  addKeyframe: (objectId: string, property: KeyframeProperty, value: number, time?: number) => void;
+  removeKeyframe: (id: string) => void;
+  addCameraCut: (cameraId: string, time?: number) => void;
+  removeCameraCut: (id: string) => void;
+  stepTimeline: (dt: number) => void;
+
+  // Presets & Serialization
+  loadPreset: (presetId: LocationPresetId) => void;
+  exportSceneJson: () => string;
+  importSceneJson: (jsonText: string) => boolean;
+}
+
+function interpolateKeyframes(keyframes: Keyframe[], objectId: string, property: KeyframeProperty, time: number): number | null {
+  const list = keyframes
+    .filter((k) => k.objectId === objectId && k.property === property)
+    .sort((a, b) => a.time - b.time);
+  if (list.length === 0) return null;
+  if (time <= list[0].time) return list[0].value;
+  if (time >= list[list.length - 1].time) return list[list.length - 1].value;
+
+  for (let i = 0; i < list.length - 1; i++) {
+    const k0 = list[i];
+    const k1 = list[i + 1];
+    if (time >= k0.time && time <= k1.time) {
+      const span = k1.time - k0.time;
+      const t = span > 0 ? (time - k0.time) / span : 0;
+      // Smoothstep easing for cinematic camera & dimmer motion
+      const smooth = t * t * (3 - 2 * t);
+      return k0.value + (k1.value - k0.value) * smooth;
+    }
+  }
+  return null;
+}
+
+function applyTimelineToObjects(
+  objects: SceneObject[],
+  keyframes: Keyframe[],
+  time: number
+): SceneObject[] {
+  if (keyframes.length === 0) return objects;
+  let changed = false;
+
+  const updated = objects.map((obj) => {
+    if (obj.category === 'camera') {
+      const dollyVal = interpolateKeyframes(keyframes, obj.id, 'dollyProgress', time);
+      const focusVal = interpolateKeyframes(keyframes, obj.id, 'focusDistance', time);
+      if (dollyVal === null && focusVal === null) return obj;
+      changed = true;
+      const nextCam: CameraSceneObject = { ...obj };
+      if (focusVal !== null) nextCam.focusDistance = focusVal;
+      if (dollyVal !== null) {
+        nextCam.dollyProgress = dollyVal;
+        if (nextCam.dollyPath.length >= 2) {
+          const sample = evaluateSpline(nextCam.dollyPath, dollyVal);
+          if (sample) nextCam.position = sample.position;
+        }
+      }
+      return nextCam;
+    }
+
+    if (obj.category === 'actor') {
+      const pathVal = interpolateKeyframes(keyframes, obj.id, 'pathProgress', time);
+      if (pathVal === null) return obj;
+      changed = true;
+      const nextActor: ActorSceneObject = { ...obj, pathProgress: pathVal };
+      if (nextActor.path.length >= 2) {
+        const sample = evaluateSpline(nextActor.path, pathVal);
+        if (sample) {
+          nextActor.position = sample.position;
+          nextActor.rotation = [nextActor.rotation[0], sample.yaw, nextActor.rotation[2]];
+        }
+      }
+      return nextActor;
+    }
+
+    if (obj.category === 'light') {
+      const intVal = interpolateKeyframes(keyframes, obj.id, 'intensity', time);
+      if (intVal === null) return obj;
+      changed = true;
+      return { ...obj, intensity: intVal } as LightSceneObject;
+    }
+
+    return obj;
+  });
+
+  return changed ? updated : objects;
+}
+
+function saveToLocalStorage(state: SceneStoreState) {
+  try {
+    const payload: SerializedScene = {
+      version: 1,
+      shotName: state.ui.shotName,
+      objects: state.objects,
+      activeCameraId: state.activeCameraId,
+      environment: state.environment,
+      viewfinder: state.viewfinder,
+      timeline: {
+        duration: state.timeline.duration,
+        fps: state.timeline.fps,
+        keyframes: state.timeline.keyframes,
+        cameraCuts: state.timeline.cameraCuts,
+      },
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export const useSceneStore = create<SceneStoreState>((set, get) => ({
+  objects: saved?.objects ?? defaultPreset.objects,
+  selectedId: null,
+  activeCameraId: saved?.activeCameraId ?? defaultPreset.activeCameraId,
+  previousCameraId: null,
+  environment: saved?.environment ?? defaultPreset.environment,
+  viewfinder: saved?.viewfinder ?? DEFAULT_VIEWFINDER,
+  timeline: {
+    ...DEFAULT_TIMELINE,
+    ...(saved?.timeline ?? {}),
+  },
+  ui: {
+    ...DEFAULT_UI,
+    shotName: saved?.shotName ?? DEFAULT_UI.shotName,
+  },
+
+  selectObject: (id) => set({ selectedId: id }),
+
+  setActiveCamera: (id) =>
+    set((state) => ({
+      previousCameraId: state.activeCameraId && state.activeCameraId !== id ? state.activeCameraId : state.previousCameraId,
+      activeCameraId: id,
+    })),
+
+  spawnObject: (category, subType) => {
+    const state = get();
+    const countOfType = state.objects.filter((o) => o.subType === subType).length + 1;
+    const offset = ((countOfType - 1) % 5) * 0.5;
+    let newObj: SceneObject;
+
+    if (category === 'set') {
+      const names: Record<string, string> = {
+        wall: 'Standard Wall',
+        'window-wall': 'Window Wall',
+        'door-wall': 'Doorway Wall',
+        floor: 'Floor Tile',
+        ceiling: 'Ceiling Panel',
+        stairs: 'Stairs',
+      };
+      newObj = {
+        id: nextId('set'),
+        name: `${names[subType] || 'Set Piece'} ${countOfType}`,
+        category: 'set',
+        subType: subType as SetSceneObject['subType'],
+        position: [offset, subType === 'ceiling' ? 3.2 : 0, subType === 'floor' ? 0 : -2 + offset],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        visible: true,
+        color: subType === 'floor' ? '#2c303a' : '#525866',
+        roughness: 0.85,
+        metalness: 0.05,
+        wildWall: false,
+      };
+    } else if (category === 'prop') {
+      const names: Record<string, string> = {
+        table: 'Table',
+        chair: 'Chair',
+        sofa: 'Sofa',
+        'desk-lamp': 'Desk Lamp',
+        car: 'Car',
+        streetlight: 'Streetlight',
+        tree: 'Tree',
+      };
+      const defaultColors: Record<string, string> = {
+        table: '#7c5c42',
+        chair: '#525866',
+        sofa: '#475569',
+        'desk-lamp': '#272b36',
+        car: '#3b4a6b',
+        streetlight: '#333945',
+        tree: '#2f6e49',
+      };
+      newObj = {
+        id: nextId('prop'),
+        name: `${names[subType] || 'Prop'} ${countOfType}`,
+        category: 'prop',
+        subType: subType as PropSceneObject['subType'],
+        position: [offset, 0, offset],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        visible: true,
+        color: defaultColors[subType] || '#64748b',
+        roughness: subType === 'car' ? 0.25 : 0.65,
+        metalness: subType === 'car' || subType === 'streetlight' ? 0.65 : 0.1,
+      };
+    } else if (category === 'actor') {
+      const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      const label = letters[(countOfType - 1) % letters.length];
+      newObj = {
+        id: nextId('actor'),
+        name: `Actor ${label}`,
+        category: 'actor',
+        subType: 'mannequin',
+        position: [offset, 0, offset],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        visible: true,
+        height: 1.75,
+        shirtColor: countOfType % 2 === 0 ? '#ef4444' : '#3b82f6',
+        pantsColor: '#1e293b',
+        pose: 'standing',
+        path: [],
+        pathProgress: 0,
+      };
+    } else if (category === 'camera') {
+      const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      const camCount = state.objects.filter((o) => o.category === 'camera').length;
+      const label = letters[camCount % letters.length];
+      newObj = {
+        id: nextId('cam'),
+        name: `Camera ${label}`,
+        category: 'camera',
+        subType: 'cinema-camera',
+        position: [1.5 + offset, 1.6, 4.5],
+        rotation: [0, 0.3, 0],
+        scale: [1, 1, 1],
+        visible: true,
+        sensor: 'super-35',
+        focalLength: 50,
+        tStop: 2.8,
+        focusDistance: 4.5,
+        anamorphic: 1,
+        rig: 'tripod',
+        handheldIntensity: 0.25,
+        dollyPath: [],
+        dollyProgress: 0,
+      };
+    } else if (category === 'light') {
+      const names: Record<string, string> = {
+        fresnel: 'Fresnel Spot',
+        'led-panel': 'Soft LED Panel',
+        practical: 'Practical Lamp',
+        'rgb-tube': 'RGB Tube',
+      };
+      newObj = {
+        id: nextId('light'),
+        name: `${names[subType] || 'Light'} ${countOfType}`,
+        category: 'light',
+        subType: subType as LightSceneObject['subType'],
+        position: [2 + offset, subType === 'practical' ? 1.4 : 2.8, 2 + offset],
+        rotation: [-0.45, 0.65, 0],
+        scale: [1, 1, 1],
+        visible: true,
+        intensity: subType === 'practical' ? 35 : 60,
+        kelvin: subType === 'practical' ? 2800 : 5600,
+        tint: 0,
+        useRgbOverride: subType === 'rgb-tube',
+        rgbColor: subType === 'rgb-tube' ? '#00e5ff' : '#ffffff',
+        castShadow: subType === 'fresnel',
+        beamAngle: 45,
+        penumbra: 0.5,
+      };
+    } else if (category === 'grip') {
+      const names: Record<string, string> = {
+        'neg-fill': 'Neg Fill Flag',
+        'bounce-board': 'Bounce Board',
+        'diffusion-silk': 'Diffusion Silk',
+      };
+      newObj = {
+        id: nextId('grip'),
+        name: `${names[subType] || 'Grip'} ${countOfType}`,
+        category: 'grip',
+        subType: subType as GripSceneObject['subType'],
+        position: [-1.8 + offset, 0, 1.2 + offset],
+        rotation: [0, 0.5, 0],
+        scale: [1, 1, 1],
+        visible: true,
+        bounceSurface: 'white',
+        opacity: subType === 'diffusion-silk' ? 0.55 : 1,
+      };
+    } else {
+      // mark
+      const colors: ('red' | 'blue' | 'yellow')[] = ['red', 'blue', 'yellow'];
+      const markColor = colors[(countOfType - 1) % colors.length];
+      newObj = {
+        id: nextId('mark'),
+        name: `Mark ${countOfType}`,
+        category: 'mark',
+        subType: 'tape-mark',
+        position: [offset, 0.01, offset],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        visible: true,
+        markColor,
+        label: `M${countOfType}`,
+      };
+    }
+
+    set((s) => ({
+      objects: [...s.objects, newObj],
+      selectedId: newObj.id,
+      activeCameraId:
+        newObj.category === 'camera' && !s.activeCameraId ? newObj.id : s.activeCameraId,
+    }));
+    saveToLocalStorage(get());
+    return newObj.id;
+  },
+
+  updateObject: (id, patch) => {
+    set((state) => ({
+      objects: state.objects.map((obj) => {
+        if (obj.id !== id) return obj;
+        const merged = { ...obj, ...patch } as SceneObject;
+        // If dollyProgress or pathProgress is scrubbed manually, sync position along spline
+        if (merged.category === 'camera' && 'dollyProgress' in patch && merged.dollyPath.length >= 2) {
+          const sample = evaluateSpline(merged.dollyPath, merged.dollyProgress);
+          if (sample) merged.position = sample.position;
+        }
+        if (merged.category === 'actor' && 'pathProgress' in patch && merged.path.length >= 2) {
+          const sample = evaluateSpline(merged.path, merged.pathProgress);
+          if (sample) {
+            merged.position = sample.position;
+            merged.rotation = [merged.rotation[0], sample.yaw, merged.rotation[2]];
+          }
+        }
+        return merged;
+      }),
+    }));
+    saveToLocalStorage(get());
+  },
+
+  removeObject: (id) => {
+    set((state) => {
+      const remaining = state.objects.filter((o) => o.id !== id);
+      const nextActiveCam =
+        state.activeCameraId === id
+          ? remaining.find((o) => o.category === 'camera')?.id ?? null
+          : state.activeCameraId;
+      return {
+        objects: remaining,
+        selectedId: state.selectedId === id ? null : state.selectedId,
+        activeCameraId: nextActiveCam,
+        timeline: {
+          ...state.timeline,
+          keyframes: state.timeline.keyframes.filter((k) => k.objectId !== id),
+          cameraCuts: state.timeline.cameraCuts.filter((c) => c.cameraId !== id),
+        },
+        ui: {
+          ...state.ui,
+          pathEditObjectId: state.ui.pathEditObjectId === id ? null : state.ui.pathEditObjectId,
+        },
+      };
+    });
+    saveToLocalStorage(get());
+  },
+
+  duplicateObject: (id) => {
+    const state = get();
+    const orig = state.objects.find((o) => o.id === id);
+    if (!orig) return;
+    const copy: SceneObject = {
+      ...JSON.parse(JSON.stringify(orig)),
+      id: nextId(orig.category),
+      name: `${orig.name} Copy`,
+      position: [orig.position[0] + 0.8, orig.position[1], orig.position[2] + 0.8],
+    };
+    set((s) => ({
+      objects: [...s.objects, copy],
+      selectedId: copy.id,
+    }));
+    saveToLocalStorage(get());
+  },
+
+  addWaypoint: (objectId, point) => {
+    set((state) => ({
+      objects: state.objects.map((obj) => {
+        if (obj.id !== objectId) return obj;
+        if (obj.category === 'camera') {
+          const y = obj.position[1] || 1.6;
+          return {
+            ...obj,
+            rig: 'dolly',
+            dollyPath: [...obj.dollyPath, [point[0], y, point[2]]],
+          };
+        }
+        if (obj.category === 'actor') {
+          return {
+            ...obj,
+            path: [...obj.path, [point[0], 0, point[2]]],
+          };
+        }
+        return obj;
+      }),
+    }));
+    saveToLocalStorage(get());
+  },
+
+  updateWaypoint: (objectId, index, point) => {
+    set((state) => ({
+      objects: state.objects.map((obj) => {
+        if (obj.id !== objectId) return obj;
+        if (obj.category === 'camera') {
+          const next = [...obj.dollyPath];
+          next[index] = point;
+          return { ...obj, dollyPath: next };
+        }
+        if (obj.category === 'actor') {
+          const next = [...obj.path];
+          next[index] = point;
+          return { ...obj, path: next };
+        }
+        return obj;
+      }),
+    }));
+    saveToLocalStorage(get());
+  },
+
+  removeWaypoint: (objectId, index) => {
+    set((state) => ({
+      objects: state.objects.map((obj) => {
+        if (obj.id !== objectId) return obj;
+        if (obj.category === 'camera') {
+          return { ...obj, dollyPath: obj.dollyPath.filter((_, i) => i !== index) };
+        }
+        if (obj.category === 'actor') {
+          return { ...obj, path: obj.path.filter((_, i) => i !== index) };
+        }
+        return obj;
+      }),
+    }));
+    saveToLocalStorage(get());
+  },
+
+  clearWaypoints: (objectId) => {
+    set((state) => ({
+      objects: state.objects.map((obj) => {
+        if (obj.id !== objectId) return obj;
+        if (obj.category === 'camera') return { ...obj, dollyPath: [] };
+        if (obj.category === 'actor') return { ...obj, path: [] };
+        return obj;
+      }),
+    }));
+    saveToLocalStorage(get());
+  },
+
+  updateEnvironment: (patch) => {
+    set((state) => ({ environment: { ...state.environment, ...patch } }));
+    saveToLocalStorage(get());
+  },
+
+  updateViewfinder: (patch) => {
+    set((state) => ({ viewfinder: { ...state.viewfinder, ...patch } }));
+    saveToLocalStorage(get());
+  },
+
+  updateUI: (patch) => {
+    set((state) => ({ ui: { ...state.ui, ...patch } }));
+    if ('shotName' in patch) saveToLocalStorage(get());
+  },
+
+  setTransformMode: (mode) => set((state) => ({ ui: { ...state.ui, transformMode: mode } })),
+
+  toggleGridSnap: () => set((state) => ({ ui: { ...state.ui, gridSnap: !state.ui.gridSnap } })),
+
+  setCurrentTime: (time) => {
+    set((state) => {
+      const clamped = Math.max(0, Math.min(state.timeline.duration, time));
+      const updatedObjects = applyTimelineToObjects(state.objects, state.timeline.keyframes, clamped);
+      // Apply camera cuts
+      const cuts = [...state.timeline.cameraCuts].sort((a, b) => a.time - b.time);
+      let nextCam = state.activeCameraId;
+      for (const cut of cuts) {
+        if (clamped >= cut.time) nextCam = cut.cameraId;
+      }
+      return {
+        objects: updatedObjects,
+        previousCameraId: nextCam !== state.activeCameraId ? state.activeCameraId : state.previousCameraId,
+        activeCameraId: nextCam,
+        timeline: { ...state.timeline, currentTime: clamped },
+      };
+    });
+  },
+
+  togglePlay: () =>
+    set((state) => ({
+      timeline: { ...state.timeline, isPlaying: !state.timeline.isPlaying },
+    })),
+
+  setIsPlaying: (playing) =>
+    set((state) => ({
+      timeline: { ...state.timeline, isPlaying: playing },
+    })),
+
+  toggleLoop: () =>
+    set((state) => ({
+      timeline: { ...state.timeline, loop: !state.timeline.loop },
+    })),
+
+  addKeyframe: (objectId, property, value, time) => {
+    set((state) => {
+      const t = Number((time ?? state.timeline.currentTime).toFixed(2));
+      // Replace existing keyframe at nearly the same timestamp for same object & property
+      const filtered = state.timeline.keyframes.filter(
+        (k) => !(k.objectId === objectId && k.property === property && Math.abs(k.time - t) < 0.08)
+      );
+      const kf: Keyframe = {
+        id: nextId('kf'),
+        objectId,
+        property,
+        time: t,
+        value,
+      };
+      return {
+        timeline: {
+          ...state.timeline,
+          keyframes: [...filtered, kf],
+        },
+      };
+    });
+    saveToLocalStorage(get());
+  },
+
+  removeKeyframe: (id) => {
+    set((state) => ({
+      timeline: {
+        ...state.timeline,
+        keyframes: state.timeline.keyframes.filter((k) => k.id !== id),
+      },
+    }));
+    saveToLocalStorage(get());
+  },
+
+  addCameraCut: (cameraId, time) => {
+    set((state) => {
+      const t = Number((time ?? state.timeline.currentTime).toFixed(2));
+      const filtered = state.timeline.cameraCuts.filter((c) => Math.abs(c.time - t) >= 0.08);
+      const cut: CameraCut = { id: nextId('cut'), time: t, cameraId };
+      return {
+        timeline: {
+          ...state.timeline,
+          cameraCuts: [...filtered, cut].sort((a, b) => a.time - b.time),
+        },
+      };
+    });
+    saveToLocalStorage(get());
+  },
+
+  removeCameraCut: (id) => {
+    set((state) => ({
+      timeline: {
+        ...state.timeline,
+        cameraCuts: state.timeline.cameraCuts.filter((c) => c.id !== id),
+      },
+    }));
+    saveToLocalStorage(get());
+  },
+
+  stepTimeline: (dt) => {
+    const state = get();
+    if (!state.timeline.isPlaying) return;
+    let nextTime = state.timeline.currentTime + dt;
+    if (nextTime >= state.timeline.duration) {
+      if (state.timeline.loop) {
+        nextTime = nextTime % state.timeline.duration;
+      } else {
+        nextTime = state.timeline.duration;
+        set((s) => ({ timeline: { ...s.timeline, isPlaying: false } }));
+      }
+    }
+    state.setCurrentTime(nextTime);
+  },
+
+  loadPreset: (presetId) => {
+    const preset = getLocationPreset(presetId);
+    set((state) => ({
+      objects: JSON.parse(JSON.stringify(preset.objects)),
+      selectedId: null,
+      activeCameraId: preset.activeCameraId,
+      previousCameraId: null,
+      environment: { ...preset.environment },
+      timeline: {
+        ...DEFAULT_TIMELINE,
+      },
+      ui: {
+        ...state.ui,
+        pathEditObjectId: null,
+        shotName: preset.name.toUpperCase().replace(/\s+/g, '_'),
+      },
+    }));
+    saveToLocalStorage(get());
+  },
+
+  exportSceneJson: () => {
+    const state = get();
+    const payload: SerializedScene = {
+      version: 1,
+      shotName: state.ui.shotName,
+      objects: state.objects,
+      activeCameraId: state.activeCameraId,
+      environment: state.environment,
+      viewfinder: state.viewfinder,
+      timeline: {
+        duration: state.timeline.duration,
+        fps: state.timeline.fps,
+        keyframes: state.timeline.keyframes,
+        cameraCuts: state.timeline.cameraCuts,
+      },
+    };
+    return JSON.stringify(payload, null, 2);
+  },
+
+  importSceneJson: (jsonText) => {
+    try {
+      const parsed = JSON.parse(jsonText) as SerializedScene;
+      if (!parsed || !Array.isArray(parsed.objects)) return false;
+      set((state) => ({
+        objects: parsed.objects,
+        selectedId: null,
+        activeCameraId:
+          parsed.activeCameraId ?? parsed.objects.find((o) => o.category === 'camera')?.id ?? null,
+        previousCameraId: null,
+        environment: parsed.environment ?? state.environment,
+        viewfinder: parsed.viewfinder ?? state.viewfinder,
+        timeline: {
+          ...DEFAULT_TIMELINE,
+          ...(parsed.timeline ?? {}),
+        },
+        ui: {
+          ...state.ui,
+          shotName: parsed.shotName ?? state.ui.shotName,
+          pathEditObjectId: null,
+        },
+      }));
+      saveToLocalStorage(get());
+      return true;
+    } catch {
+      return false;
+    }
+  },
+}));
