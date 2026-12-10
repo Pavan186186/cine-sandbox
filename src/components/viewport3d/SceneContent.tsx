@@ -7,6 +7,7 @@ import { getSunEnvironment } from '../../utils/color';
 import { sampleSplinePoints } from '../../utils/spline';
 import { ProceduralObjectMesh } from './ProceduralMeshes';
 import { CameraFrustumHelper } from './CameraFrustumHelper';
+import { RealLocationWorld } from './RealLocationWorld';
 import { SceneObject, Vec3 } from '../../types/scene';
 
 interface SceneContentProps {
@@ -31,7 +32,14 @@ export const SceneContent: React.FC<SceneContentProps> = ({
 
   const selectedRef = useRef<THREE.Group | null>(null);
 
-  const sunEnv = useMemo(() => getSunEnvironment(environment.timeOfDay), [environment.timeOfDay]);
+  const isSatellite = ui.mapMode === 'satellite';
+  const sunEnv = useMemo(
+    () =>
+      isSatellite
+        ? getSunEnvironment(environment.timeOfDay, ui.location.lat, ui.location.lng)
+        : getSunEnvironment(environment.timeOfDay),
+    [isSatellite, environment.timeOfDay, ui.location.lat, ui.location.lng]
+  );
 
   const handleObjectClick = (e: ThreeEvent<MouseEvent>, obj: SceneObject) => {
     e.stopPropagation();
@@ -73,17 +81,23 @@ export const SceneContent: React.FC<SceneContentProps> = ({
   return (
     <>
       {/* Background & Atmospheric Fog */}
-      <color attach="background" args={[environment.skyEnabled ? sunEnv.skyColor : '#0a0b0f']} />
-      {environment.fogDensity > 0 && (
-        <fogExp2 attach="fog" args={[sunEnv.fogColor, environment.fogDensity]} />
+      <color
+        attach="background"
+        args={[environment.skyEnabled || isSatellite ? sunEnv.skyColor : '#0a0b0f']}
+      />
+      {(environment.fogDensity > 0 || isSatellite) && (
+        <fogExp2
+          attach="fog"
+          args={[sunEnv.fogColor, isSatellite ? Math.max(0.012, environment.fogDensity) : environment.fogDensity]}
+        />
       )}
 
       {/* Ambient & Hemisphere Base Lighting */}
       <ambientLight intensity={environment.ambientIntensity} />
-      {environment.skyEnabled && (
+      {(environment.skyEnabled || isSatellite) && (
         <>
           <hemisphereLight
-            args={[sunEnv.hemisphereSky, sunEnv.hemisphereGround, 0.45]}
+            args={[sunEnv.hemisphereSky, sunEnv.hemisphereGround, isSatellite ? 0.6 : 0.45]}
           />
           <directionalLight
             position={sunEnv.sunPosition}
@@ -93,14 +107,23 @@ export const SceneContent: React.FC<SceneContentProps> = ({
             shadow-mapSize-width={1024}
             shadow-mapSize-height={1024}
             shadow-camera-near={1}
-            shadow-camera-far={70}
-            shadow-camera-left={-18}
-            shadow-camera-right={18}
-            shadow-camera-top={18}
-            shadow-camera-bottom={-18}
+            shadow-camera-far={160}
+            shadow-camera-left={isSatellite ? -75 : -18}
+            shadow-camera-right={isSatellite ? 75 : 18}
+            shadow-camera-top={isSatellite ? 75 : 18}
+            shadow-camera-bottom={isSatellite ? -75 : -18}
             shadow-bias={-0.0005}
           />
         </>
+      )}
+
+      {/* Real Location 3x3 Satellite Ground Plane + Extruded 3D OSM Buildings */}
+      {isSatellite && mode === 'viewfinder' && (
+        <RealLocationWorld
+          lat={ui.location.lat}
+          lng={ui.location.lng}
+          syncNonce={ui.buildingSyncNonce}
+        />
       )}
 
       {/* Invisible ground click catcher for path editing or deselecting */}
@@ -124,6 +147,10 @@ export const SceneContent: React.FC<SceneContentProps> = ({
 
       {/* Scene Objects */}
       {objects.map((obj) => {
+        // In Real Location viewfinder mode, hide generic studio floor tiles so the asphalt ground plane shows cleanly
+        if (isSatellite && mode === 'viewfinder' && obj.category === 'set' && obj.subType === 'floor') {
+          return null;
+        }
         const isSelected = mode === 'editor' && obj.id === selectedId;
         const isActiveCamera = obj.category === 'camera' && obj.id === activeCameraId;
 

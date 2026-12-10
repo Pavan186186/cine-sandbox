@@ -63,9 +63,20 @@ const DEFAULT_UI: WorkspaceUIState = {
   transformMode: 'translate',
   show2DView: true,
   showViewfinder: true,
-  showTimeline: true,
+  showTimeline: false,
   show180Rule: false,
   showDofOverlay: true,
+  showElevationWidget: true,
+  autoTargetLock: true,
+  mapMode: 'studio',
+  location: {
+    lat: 34.0405,
+    lng: -118.2345,
+    zoom: 19,
+    label: 'Arts District, Los Angeles',
+  },
+  buildingSyncNonce: 0,
+  placementTool: null,
   pathEditObjectId: null,
   shotName: 'SC01_A_MASTER',
 };
@@ -99,7 +110,7 @@ export interface SceneStoreState {
   // Object actions
   selectObject: (id: string | null) => void;
   setActiveCamera: (id: string) => void;
-  spawnObject: (category: ObjectCategory, subType: ObjectSubType) => string;
+  spawnObject: (category: ObjectCategory, subType: ObjectSubType, atPos?: [number, number]) => string;
   updateObject: <T extends SceneObject>(id: string, patch: Partial<T>) => void;
   removeObject: (id: string) => void;
   duplicateObject: (id: string) => void;
@@ -256,10 +267,12 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
       activeCameraId: id,
     })),
 
-  spawnObject: (category, subType) => {
+  spawnObject: (category, subType, atPos) => {
     const state = get();
     const countOfType = state.objects.filter((o) => o.subType === subType).length + 1;
     const offset = ((countOfType - 1) % 5) * 0.5;
+    const posX = atPos ? atPos[0] : offset;
+    const posZ = atPos ? atPos[1] : offset;
     let newObj: SceneObject;
 
     if (category === 'set') {
@@ -276,7 +289,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
         name: `${names[subType] || 'Set Piece'} ${countOfType}`,
         category: 'set',
         subType: subType as SetSceneObject['subType'],
-        position: [offset, subType === 'ceiling' ? 3.2 : 0, subType === 'floor' ? 0 : -2 + offset],
+        position: [posX, subType === 'ceiling' ? 3.2 : 0, atPos ? posZ : subType === 'floor' ? 0 : -2 + offset],
         rotation: [0, 0, 0],
         scale: [1, 1, 1],
         visible: true,
@@ -309,7 +322,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
         name: `${names[subType] || 'Prop'} ${countOfType}`,
         category: 'prop',
         subType: subType as PropSceneObject['subType'],
-        position: [offset, 0, offset],
+        position: [posX, 0, posZ],
         rotation: [0, 0, 0],
         scale: [1, 1, 1],
         visible: true,
@@ -325,7 +338,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
         name: `Actor ${label}`,
         category: 'actor',
         subType: 'mannequin',
-        position: [offset, 0, offset],
+        position: [posX, 0, posZ],
         rotation: [0, 0, 0],
         scale: [1, 1, 1],
         visible: true,
@@ -342,16 +355,16 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
       const label = letters[camCount % letters.length];
       newObj = {
         id: nextId('cam'),
-        name: `Camera ${label}`,
+        name: `Cam ${label}`,
         category: 'camera',
         subType: 'cinema-camera',
-        position: [1.5 + offset, 1.6, 4.5],
-        rotation: [0, 0.3, 0],
+        position: [atPos ? posX : 1.5 + offset, 1.6, atPos ? posZ : 4.5],
+        rotation: [0, 0, 0],
         scale: [1, 1, 1],
         visible: true,
         sensor: 'super-35',
         focalLength: 50,
-        tStop: 2.8,
+        tStop: 2.0,
         focusDistance: 4.5,
         anamorphic: 1,
         rig: 'tripod',
@@ -361,9 +374,9 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
       };
     } else if (category === 'light') {
       const names: Record<string, string> = {
-        fresnel: 'Fresnel Spot',
-        'led-panel': 'Soft LED Panel',
-        practical: 'Practical Lamp',
+        fresnel: 'Key Light',
+        'led-panel': 'LED Panel',
+        practical: 'Practical',
         'rgb-tube': 'RGB Tube',
       };
       newObj = {
@@ -371,11 +384,11 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
         name: `${names[subType] || 'Light'} ${countOfType}`,
         category: 'light',
         subType: subType as LightSceneObject['subType'],
-        position: [2 + offset, subType === 'practical' ? 1.4 : 2.8, 2 + offset],
+        position: [atPos ? posX : 2 + offset, subType === 'practical' ? 1.4 : 2.8, atPos ? posZ : 2 + offset],
         rotation: [-0.45, 0.65, 0],
         scale: [1, 1, 1],
         visible: true,
-        intensity: subType === 'practical' ? 35 : 60,
+        intensity: subType === 'practical' ? 35 : 65,
         kelvin: subType === 'practical' ? 2800 : 5600,
         tint: 0,
         useRgbOverride: subType === 'rgb-tube',
@@ -395,7 +408,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
         name: `${names[subType] || 'Grip'} ${countOfType}`,
         category: 'grip',
         subType: subType as GripSceneObject['subType'],
-        position: [-1.8 + offset, 0, 1.2 + offset],
+        position: [atPos ? posX : -1.8 + offset, 0, atPos ? posZ : 1.2 + offset],
         rotation: [0, 0.5, 0],
         scale: [1, 1, 1],
         visible: true,
@@ -411,7 +424,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
         name: `Mark ${countOfType}`,
         category: 'mark',
         subType: 'tape-mark',
-        position: [offset, 0.01, offset],
+        position: [posX, 0.01, posZ],
         rotation: [0, 0, 0],
         scale: [1, 1, 1],
         visible: true,

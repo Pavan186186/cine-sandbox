@@ -173,18 +173,18 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
     : 20;
 
   return (
-    <div className="relative w-full h-full bg-black flex flex-col overflow-hidden">
-      {/* Top Viewfinder Monitoring Bar */}
-      <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-950/95 border-b border-zinc-800 text-[11px] shrink-0 gap-2 overflow-x-auto">
+    <div className="relative w-full h-full bg-[#1B1D22] flex flex-col overflow-hidden p-1.5 rounded-xl">
+      {/* SmallHD Hardware Top Bezel */}
+      <div className="flex items-center justify-between px-2 py-1 bg-[#131417] border border-[#2D3039] border-b-0 rounded-t-lg text-[10px] shrink-0 gap-2 overflow-x-auto">
         <div className="flex items-center gap-2 shrink-0">
-          <span className="flex items-center gap-1.5 font-mono font-semibold text-red-400">
-            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            VF
+          <span className="flex items-center gap-1.5 font-mono font-bold text-[#E5484D] tracking-wider">
+            <span className="w-2 h-2 rounded-full bg-[#E5484D] animate-pulse" />
+            REC
           </span>
           <select
             value={activeCamera.id}
             onChange={(e) => setActiveCamera(e.target.value)}
-            className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-[11px] text-zinc-200 font-mono focus:outline-none focus:border-amber-500"
+            className="bg-[#1B1D22] border border-[#2D3039] rounded px-1.5 py-0.5 text-[10px] text-[#F3F4F6] font-mono uppercase focus:outline-none focus:border-[#F5B82E]"
           >
             {cameras.map((c) => (
               <option key={c.id} value={c.id}>
@@ -199,7 +199,7 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
               updateViewfinder({ aspectRatio: e.target.value as AspectRatioId })
             }
             title="Aspect Ratio Matte"
-            className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-[11px] text-zinc-200 font-mono"
+            className="bg-[#1B1D22] border border-[#2D3039] rounded px-1.5 py-0.5 text-[10px] text-[#F3F4F6] font-mono tabular-nums"
           >
             <option value="2.39:1">2.39:1</option>
             <option value="1.85:1">1.85:1</option>
@@ -212,7 +212,7 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
             value={viewfinder.lut}
             onChange={(e) => updateViewfinder({ lut: e.target.value as FilmLutId })}
             title="Monitoring LUT"
-            className="bg-zinc-900 border border-zinc-700 rounded px-1.5 py-0.5 text-[11px] text-zinc-200 font-mono"
+            className="bg-[#1B1D22] border border-[#2D3039] rounded px-1.5 py-0.5 text-[10px] text-[#8B919E] font-mono"
           >
             <option value="rec709">Rec.709</option>
             <option value="noir">Noir B&amp;W</option>
@@ -225,77 +225,77 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
           <button
             onClick={() => updateViewfinder({ dofEnabled: !viewfinder.dofEnabled })}
             title="Toggle Optical Depth of Field"
-            className={`px-1.5 py-0.5 rounded font-mono text-[10px] flex items-center gap-1 ${
+            className={`px-1.5 py-0.5 rounded font-mono text-[9px] flex items-center gap-1 ${
               viewfinder.dofEnabled
-                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50'
-                : 'text-zinc-400 hover:bg-zinc-800'
+                ? 'bg-[#34D399]/15 text-[#34D399] border border-[#34D399]/50'
+                : 'text-[#8B919E] hover:bg-[#2D3039]'
             }`}
           >
-            <Focus className="w-3 h-3" />
+            <Focus className="w-2.5 h-2.5" />
             DOF
           </button>
           <button
             onClick={() => updateViewfinder({ showThirds: !viewfinder.showThirds })}
             title="Rule of Thirds"
             className={`p-1 rounded ${
-              viewfinder.showThirds ? 'bg-amber-500/20 text-amber-300' : 'text-zinc-400 hover:bg-zinc-800'
+              viewfinder.showThirds ? 'bg-[#F5B82E]/20 text-[#F5B82E]' : 'text-[#8B919E] hover:bg-[#2D3039]'
             }`}
           >
-            <Grid3x3 className="w-3.5 h-3.5" />
+            <Grid3x3 className="w-3 h-3" />
           </button>
           <button
             onClick={() => updateViewfinder({ showCrosshair: !viewfinder.showCrosshair })}
             title="Center Crosshair"
             className={`p-1 rounded ${
-              viewfinder.showCrosshair ? 'bg-amber-500/20 text-amber-300' : 'text-zinc-400 hover:bg-zinc-800'
+              viewfinder.showCrosshair ? 'bg-[#F5B82E]/20 text-[#F5B82E]' : 'text-[#8B919E] hover:bg-[#2D3039]'
             }`}
           >
-            <Crosshair className="w-3.5 h-3.5" />
+            <Crosshair className="w-3 h-3" />
           </button>
           <button
             onClick={() => updateViewfinder({ filmGrain: !viewfinder.filmGrain })}
             title="Film Grain"
             className={`p-1 rounded ${
-              viewfinder.filmGrain ? 'bg-amber-500/20 text-amber-300' : 'text-zinc-400 hover:bg-zinc-800'
+              viewfinder.filmGrain ? 'bg-[#F5B82E]/20 text-[#F5B82E]' : 'text-[#8B919E] hover:bg-[#2D3039]'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <Sparkles className="w-3 h-3" />
           </button>
           <button
             onClick={() => updateViewfinder({ falseColor: !viewfinder.falseColor })}
             title="Simulated False Color Exposure"
-            className={`px-1.5 py-0.5 rounded font-mono text-[10px] flex items-center gap-1 ${
+            className={`px-1.5 py-0.5 rounded font-mono text-[9px] flex items-center gap-1 ${
               viewfinder.falseColor
                 ? 'bg-fuchsia-500/25 text-fuchsia-300 border border-fuchsia-500/50'
-                : 'text-zinc-400 hover:bg-zinc-800'
+                : 'text-[#8B919E] hover:bg-[#2D3039]'
             }`}
           >
-            <Eye className="w-3 h-3" />
+            <Eye className="w-2.5 h-2.5" />
             FC
           </button>
           <button
             onClick={() => updateViewfinder({ showTelemetry: !viewfinder.showTelemetry })}
             title="Toggle Telemetry HUD"
             className={`p-1 rounded ${
-              viewfinder.showTelemetry ? 'bg-amber-500/20 text-amber-300' : 'text-zinc-400 hover:bg-zinc-800'
+              viewfinder.showTelemetry ? 'bg-[#F5B82E]/20 text-[#F5B82E]' : 'text-[#8B919E] hover:bg-[#2D3039]'
             }`}
           >
-            <Film className="w-3.5 h-3.5" />
+            <Film className="w-3 h-3" />
           </button>
           {onToggleExpand && (
             <button
               onClick={onToggleExpand}
-              title={isExpanded ? 'Dock Viewfinder' : 'Expand Viewfinder'}
-              className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800"
+              title={isExpanded ? 'Dock Monitor' : 'Expand Monitor'}
+              className="p-1 rounded text-[#8B919E] hover:text-[#F3F4F6] hover:bg-[#2D3039]"
             >
-              {isExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              {isExpanded ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
             </button>
           )}
         </div>
       </div>
 
-      {/* Live Optical Canvas Container */}
-      <div className="relative flex-1 w-full h-full bg-black overflow-hidden cursor-crosshair">
+      {/* Live Optical Canvas Screen */}
+      <div className="relative flex-1 w-full h-full bg-black border-x border-[#2D3039] overflow-hidden cursor-crosshair">
         <div className={`w-full h-full ${lutClass}`}>
           <Canvas
             shadows
@@ -398,28 +398,31 @@ export const ViewfinderCanvas: React.FC<ViewfinderCanvasProps> = ({
           </div>
         )}
 
-        {/* Live Telemetry Readout */}
-        {viewfinder.showTelemetry && (
-          <div className="absolute bottom-1.5 left-2 right-2 flex items-center justify-between px-2 py-1 rounded bg-black/65 backdrop-blur-sm text-[10px] font-mono text-zinc-200 pointer-events-none">
-            <div className="flex items-center gap-3">
-              <span className="text-amber-400 font-semibold">
-                {activeCamera.focalLength}mm
-                {activeCamera.anamorphic > 1 ? ` ${activeCamera.anamorphic}x` : ''}
-              </span>
-              <span>T/{activeCamera.tStop}</span>
-              <span className="text-zinc-400">{sensorSpec.shortName}</span>
-            </div>
-            <div className="flex items-center gap-3">
-              <span>
-                FOCUS: <strong className="text-emerald-400">{formatDistance(activeCamera.focusDistance)}</strong>
-              </span>
-              <span className="text-zinc-300">
-                DOF: {formatDistance(optics.nearLimitM)}–{formatDistance(optics.farLimitM)}
-              </span>
-            </div>
-          </div>
-        )}
+        {/* Live Telemetry Readout (SmallHD Bottom Status Bar) */}
       </div>
+      {viewfinder.showTelemetry && (
+        <div className="flex items-center justify-between px-2.5 py-1 bg-[#131417] border border-[#2D3039] border-t-0 rounded-b-lg text-[10px] font-mono tabular-nums text-[#F3F4F6] shrink-0">
+          <div className="flex items-center gap-2">
+            <span className="text-[#F5B82E] font-semibold">
+              {activeCamera.focalLength}mm
+              {activeCamera.anamorphic > 1 ? ` ${activeCamera.anamorphic}x` : ''}
+            </span>
+            <span className="text-[#8B919E]">·</span>
+            <span>T/{activeCamera.tStop}</span>
+            <span className="text-[#8B919E]">·</span>
+            <span className="text-[#8B919E]">{sensorSpec.shortName}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span>
+              FOCUS{' '}
+              <strong className="text-[#34D399]">{formatDistance(activeCamera.focusDistance)}</strong>
+            </span>
+            <span className="hidden sm:inline text-[#8B919E]">
+              ({formatDistance(optics.nearLimitM)}–{formatDistance(optics.farLimitM)})
+            </span>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

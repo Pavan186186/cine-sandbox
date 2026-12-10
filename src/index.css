@@ -1,3 +1,5 @@
+@import 'leaflet/dist/leaflet.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -14,8 +16,8 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0c0d10;
-    color: #e4e4e7;
+    background-color: #131417;
+    color: #f3f4f6;
     font-family: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
   }
 
@@ -25,24 +27,24 @@
   }
 
   ::-webkit-scrollbar-track {
-    background: #14161b;
+    background: #1b1d22;
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #2d3240;
+    background: #2d3039;
     border-radius: 3px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #3f4659;
+    background: #3f4452;
   }
 }
 
-/* Custom range slider styling */
+/* Matte Studio Hardware Range Sliders */
 input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
-  background: #272b36;
+  background: #2d3039;
   height: 4px;
   border-radius: 2px;
   outline: none;
@@ -54,13 +56,30 @@ input[type='range']::-webkit-slider-thumb {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #f59e0b;
+  background: #f5b82e;
   cursor: pointer;
-  border: 1.5px solid #0c0d10;
+  border: 2px solid #131417;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
 }
 
 input[type='range']::-webkit-slider-thumb:hover {
-  background: #fbbf24;
+  background: #fcd34d;
+}
+
+/* Dark-cinema CSS filter for Esri World Imagery Satellite tiles */
+.satellite-map-container .leaflet-tile-pane {
+  filter: brightness(0.75) contrast(1.12) saturate(0.85);
+}
+
+.satellite-map-container .leaflet-control-attribution {
+  background: rgba(27, 29, 34, 0.72) !important;
+  color: #8b919e !important;
+  font-size: 9px !important;
+  padding: 1px 5px !important;
+}
+
+.satellite-map-container .leaflet-control-attribution a {
+  color: #8b919e !important;
 }
 
 /* Viewfinder LUT & Monitoring CSS filters */
@@ -80,12 +99,10 @@ input[type='range']::-webkit-slider-thumb:hover {
   filter: sepia(0.28) contrast(1.08) saturate(1.15) brightness(1.02);
 }
 
-/* Simulated False Color exposure monitor */
 .lut-false-color {
   filter: contrast(1.6) saturate(3.5) hue-rotate(190deg) invert(0.08);
 }
 
-/* Subtle SVG film grain overlay */
 .film-grain-overlay {
   background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 0);
   background-size: 3px 3px;
@@ -97,4 +114,8 @@ input[type='range']::-webkit-slider-thumb:hover {
   0% { transform: translate(0, 0); }
   50% { transform: translate(-1px, 1px); }
   100% { transform: translate(1px, -1px); }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }

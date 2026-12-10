@@ -92,12 +92,10 @@ export const TimelinePanel: React.FC = () => {
     setCurrentTime(Number((ratio * timeline.duration).toFixed(2)));
   };
 
+  if (!showTimeline) return null;
+
   return (
-    <section
-      className={`bg-[#111318] border-t border-zinc-800 flex flex-col shrink-0 transition-all ${
-        showTimeline ? 'h-44' : 'h-9'
-      }`}
-    >
+    <section className="h-44 bg-[#0d121d]/95 backdrop-blur-md border-t border-slate-800 flex flex-col shrink-0 z-30">
       {/* Timeline Control Bar */}
       <div className="h-9 px-3 flex items-center justify-between border-b border-zinc-800/80 gap-3 shrink-0">
         <div className="flex items-center gap-2">

@@ -175,6 +175,22 @@ export interface TimelineState {
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
 
+export type MapMode = 'studio' | 'satellite';
+
+export interface LocationState {
+  lat: number;
+  lng: number;
+  zoom: number;
+  label: string;
+}
+
+export interface PlacementTool {
+  slot: number;
+  category: ObjectCategory;
+  subType: ObjectSubType;
+  label: string;
+}
+
 export interface WorkspaceUIState {
   gridSnap: boolean;
   gridSize: number;
@@ -184,6 +200,12 @@ export interface WorkspaceUIState {
   showTimeline: boolean;
   show180Rule: boolean;
   showDofOverlay: boolean;
+  showElevationWidget: boolean;
+  autoTargetLock: boolean;
+  mapMode: MapMode;
+  location: LocationState;
+  buildingSyncNonce: number;
+  placementTool: PlacementTool | null;
   pathEditObjectId: string | null;
   shotName: string;
 }
