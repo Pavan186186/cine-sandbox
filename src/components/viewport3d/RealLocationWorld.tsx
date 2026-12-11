@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   fetchStitchedSatelliteGround,
   StitchedSatelliteGround,
@@ -12,6 +13,7 @@ import {
 } from '../../utils/osmBuildings';
 import { getProceduralFacades } from '../../utils/proceduralFacades';
 import { SunEnvironment } from '../../utils/color';
+import { useSceneStore } from '../../store/useSceneStore';
 import { AtmosphericSkyDome } from './AtmosphericSkyDome';
 
 interface RealLocationWorldProps {
@@ -21,71 +23,6 @@ interface RealLocationWorldProps {
   sunEnv: SunEnvironment;
   hideEnvironmentGeometry?: boolean;
 }
-
-const TexturedBuilding: React.FC<{
-  building: OsmBuildingFootprint;
-  nightGlow: number;
-}> = ({ building, nightGlow }) => {
-  const facades = useMemo(() => getProceduralFacades(), []);
-  const facade = facades[building.styleIndex % facades.length];
-
-  const geometry = useMemo(() => {
-    const shape = new THREE.Shape();
-    building.points.forEach(([wx, wz], idx) => {
-      if (idx === 0) shape.moveTo(wx, -wz);
-      else shape.lineTo(wx, -wz);
-    });
-    shape.closePath();
-
-    const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: building.height,
-      bevelEnabled: false,
-      steps: 1,
-    });
-    geo.computeVertexNormals();
-    return geo;
-  }, [building]);
-
-  useEffect(() => {
-    return () => {
-      geometry.dispose();
-    };
-  }, [geometry]);
-
-  // ExtrudeGeometry uses material index 0 for caps (roof/floor) and index 1 for side walls
-  const materials = useMemo(() => {
-    const roofMat = new THREE.MeshStandardMaterial({
-      color: facade.roofColor,
-      roughness: 0.92,
-      metalness: 0.05,
-    });
-    const wallMat = new THREE.MeshStandardMaterial({
-      map: facade.map,
-      emissive: new THREE.Color('#ffcf7d'),
-      emissiveMap: facade.emissiveMap,
-      emissiveIntensity: nightGlow,
-      roughness: 0.78,
-      metalness: 0.14,
-    });
-    return [roofMat, wallMat];
-  }, [facade, nightGlow]);
-
-  useEffect(() => {
-    return () => {
-      materials.forEach((m) => m.dispose());
-    };
-  }, [materials]);
-
-  return (
-    <mesh
-      geometry={geometry}
-      material={materials}
-      rotation={[-Math.PI / 2, 0, 0]}
-      castShadow
-      receiveShadow
-    />
-  );
-};
 
 const StreetTreeMesh: React.FC<{ pt: OsmPointFeature }> = ({ pt }) => (
   <group position={[pt.x, 0, pt.z]}>
@@ -138,6 +75,37 @@ const TrafficSignalMesh: React.FC<{ pt: OsmPointFeature }> = ({ pt }) => (
   </group>
 );
 
+function buildMergedBuildingsByStyle(
+  buildings: OsmBuildingFootprint[]
+): (THREE.BufferGeometry | null)[] {
+  const buckets: THREE.BufferGeometry[][] = [[], [], [], []];
+
+  for (const b of buildings) {
+    if (b.points.length < 3) continue;
+    const shape = new THREE.Shape();
+    b.points.forEach(([wx, wz], idx) => {
+      if (idx === 0) shape.moveTo(wx, -wz);
+      else shape.lineTo(wx, -wz);
+    });
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: b.height,
+      bevelEnabled: false,
+      steps: 1,
+    });
+    geo.computeVertexNormals();
+    buckets[b.styleIndex % 4].push(geo);
+  }
+
+  return buckets.map((geos) => {
+    if (geos.length === 0) return null;
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    return merged ?? null;
+  });
+}
+
 export const RealLocationWorld: React.FC<RealLocationWorldProps> = ({
   lat,
   lng,
@@ -145,6 +113,7 @@ export const RealLocationWorld: React.FC<RealLocationWorldProps> = ({
   sunEnv,
   hideEnvironmentGeometry = false,
 }) => {
+  const setOsmBuildingPolygons = useSceneStore((s) => s.setOsmBuildingPolygons);
   const [ground, setGround] = useState<StitchedSatelliteGround | null>(null);
   const [osmScene, setOsmScene] = useState<OsmStreetScene>({
     buildings: [],
@@ -152,6 +121,63 @@ export const RealLocationWorld: React.FC<RealLocationWorldProps> = ({
     streetLamps: [],
     trafficSignals: [],
   });
+
+  // Create 4 shared [roofMat, wallMat] material pairs ONCE — zero recreation on Time-of-Day scrub!
+  const sharedStyleMaterials = useMemo(() => {
+    const facades = getProceduralFacades();
+    return facades.map((facade) => {
+      const roofMat = new THREE.MeshStandardMaterial({
+        color: facade.roofColor,
+        roughness: 0.92,
+        metalness: 0.05,
+      });
+      const wallMat = new THREE.MeshStandardMaterial({
+        map: facade.map,
+        emissive: new THREE.Color('#ffcf7d'),
+        emissiveMap: facade.emissiveMap,
+        emissiveIntensity: 0.15,
+        roughness: 0.78,
+        metalness: 0.14,
+      });
+      return [roofMat, wallMat] as [THREE.MeshStandardMaterial, THREE.MeshStandardMaterial];
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      sharedStyleMaterials.forEach(([roof, wall]) => {
+        roof.dispose();
+        wall.dispose();
+      });
+    };
+  }, [sharedStyleMaterials]);
+
+  // Smoothly update emissiveIntensity in-place without recreating materials
+  const isNight = sunEnv.altitudeRad < 0.12;
+  const nightGlow =
+    sunEnv.altitudeRad < 0.02
+      ? 1.15
+      : sunEnv.altitudeRad < 0.22
+      ? (0.22 - sunEnv.altitudeRad) * 4.5
+      : 0.08;
+
+  useEffect(() => {
+    for (const [, wallMat] of sharedStyleMaterials) {
+      wallMat.emissiveIntensity = nightGlow;
+    }
+  }, [nightGlow, sharedStyleMaterials]);
+
+  // Merge all OSM buildings into at most 4 draw calls (one per architectural style)
+  const mergedBuildingGeos = useMemo(
+    () => buildMergedBuildingsByStyle(osmScene.buildings),
+    [osmScene.buildings]
+  );
+
+  useEffect(() => {
+    return () => {
+      mergedBuildingGeos.forEach((g) => g?.dispose());
+    };
+  }, [mergedBuildingGeos]);
 
   useEffect(() => {
     let cancelled = false;
@@ -177,7 +203,10 @@ export const RealLocationWorld: React.FC<RealLocationWorldProps> = ({
     const timer = window.setTimeout(
       () => {
         fetchOsmStreetScene(lat, lng, syncNonce > 0).then((res) => {
-          if (!cancelled) setOsmScene(res);
+          if (!cancelled) {
+            setOsmScene(res);
+            setOsmBuildingPolygons(res.buildings.map((b) => b.points));
+          }
         });
       },
       syncNonce > 0 ? 40 : 400
@@ -187,10 +216,9 @@ export const RealLocationWorld: React.FC<RealLocationWorldProps> = ({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [lat, lng, syncNonce]);
+  }, [lat, lng, syncNonce, setOsmBuildingPolygons]);
 
   if (hideEnvironmentGeometry) {
-    // Transparent shadow-catcher ground when KartaView real street photo backdrop is active
     return (
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]} receiveShadow>
         <planeGeometry args={[120, 120]} />
@@ -199,27 +227,15 @@ export const RealLocationWorld: React.FC<RealLocationWorldProps> = ({
     );
   }
 
-  // Smoothly ramp warm interior window glow at dusk & night
-  const isNight = sunEnv.altitudeRad < 0.12;
-  const nightGlow =
-    sunEnv.altitudeRad < 0.02
-      ? 1.15
-      : sunEnv.altitudeRad < 0.22
-      ? (0.22 - sunEnv.altitudeRad) * 4.5
-      : 0.08;
-
   return (
     <group>
-      {/* Realistic Atmospheric Sky Dome + SunCalc Sun Disc */}
       <AtmosphericSkyDome sunEnv={sunEnv} />
 
-      {/* Distant fallback ground plane */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]} receiveShadow>
         <planeGeometry args={[600, 600]} />
         <meshStandardMaterial color="#1f2228" roughness={0.92} metalness={0.04} />
       </mesh>
 
-      {/* 1:1 Scale Stitched 5x5 Esri Satellite Ground Plane */}
       {ground && (
         <mesh
           rotation={[-Math.PI / 2, 0, 0]}
@@ -227,20 +243,24 @@ export const RealLocationWorld: React.FC<RealLocationWorldProps> = ({
           receiveShadow
         >
           <planeGeometry args={[ground.widthMeters, ground.depthMeters]} />
-          <meshStandardMaterial
-            map={ground.texture}
-            roughness={0.9}
-            metalness={0.04}
-          />
+          <meshStandardMaterial map={ground.texture} roughness={0.9} metalness={0.04} />
         </mesh>
       )}
 
-      {/* Textured Extruded 3D OpenStreetMap Buildings with Dusk/Night Lit Windows */}
-      {osmScene.buildings.map((b) => (
-        <TexturedBuilding key={b.id} building={b} nightGlow={nightGlow} />
-      ))}
+      {/* At most 4 merged draw calls for all surrounding 3D OSM buildings */}
+      {mergedBuildingGeos.map((geo, idx) =>
+        geo ? (
+          <mesh
+            key={`style-batch-${idx}`}
+            geometry={geo}
+            material={sharedStyleMaterials[idx]}
+            rotation={[-Math.PI / 2, 0, 0]}
+            castShadow
+            receiveShadow
+          />
+        ) : null
+      )}
 
-      {/* Real OSM Street Trees, Streetlights & Traffic Signals */}
       {osmScene.trees.map((pt) => (
         <StreetTreeMesh key={`tree-${pt.id}`} pt={pt} />
       ))}

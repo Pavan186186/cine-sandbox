@@ -8,6 +8,7 @@ import {
   ChevronUp,
   Scissors,
   X,
+  KeyRound,
 } from 'lucide-react';
 import { useSceneStore } from '../../store/useSceneStore';
 import { CameraSceneObject, KeyframeProperty } from '../../types/scene';
@@ -21,9 +22,11 @@ const PROPERTY_LABELS: Record<KeyframeProperty, { label: string; color: string }
 
 export const TimelinePanel: React.FC = () => {
   const objects = useSceneStore((s) => s.objects);
+  const selectedId = useSceneStore((s) => s.selectedId);
   const activeCameraId = useSceneStore((s) => s.activeCameraId);
   const timeline = useSceneStore((s) => s.timeline);
   const showTimeline = useSceneStore((s) => s.ui.showTimeline);
+  const autoKey = useSceneStore((s) => s.ui.autoKey);
 
   const setCurrentTime = useSceneStore((s) => s.setCurrentTime);
   const togglePlay = useSceneStore((s) => s.togglePlay);
@@ -32,8 +35,25 @@ export const TimelinePanel: React.FC = () => {
   const setActiveCamera = useSceneStore((s) => s.setActiveCamera);
   const addCameraCut = useSceneStore((s) => s.addCameraCut);
   const removeCameraCut = useSceneStore((s) => s.removeCameraCut);
+  const addKeyframe = useSceneStore((s) => s.addKeyframe);
   const removeKeyframe = useSceneStore((s) => s.removeKeyframe);
   const updateUI = useSceneStore((s) => s.updateUI);
+
+  const selectedObj = objects.find((o) => o.id === selectedId) ?? null;
+
+  const handleQuickKeyframe = () => {
+    if (!selectedObj) return;
+    if (selectedObj.category === 'camera') {
+      addKeyframe(selectedObj.id, 'focusDistance', selectedObj.focusDistance);
+      if (selectedObj.dollyPath.length >= 2) {
+        addKeyframe(selectedObj.id, 'dollyProgress', selectedObj.dollyProgress);
+      }
+    } else if (selectedObj.category === 'actor' && selectedObj.path.length >= 2) {
+      addKeyframe(selectedObj.id, 'pathProgress', selectedObj.pathProgress);
+    } else if (selectedObj.category === 'light') {
+      addKeyframe(selectedObj.id, 'intensity', selectedObj.intensity);
+    }
+  };
 
   // Playback loop via requestAnimationFrame
   useEffect(() => {
@@ -143,6 +163,32 @@ export const TimelinePanel: React.FC = () => {
             {formatTimecode(timeline.currentTime)}
             <span className="text-zinc-500 ml-1.5">/ {timeline.duration}s @ {timeline.fps}fps</span>
           </span>
+
+          <button
+            onClick={() => updateUI({ autoKey: !autoKey })}
+            title="Auto-Key: automatically record keyframes when you change focus, dolly, or light power"
+            className={`px-2 py-0.5 rounded text-[11px] font-semibold flex items-center gap-1 transition-colors ${
+              autoKey
+                ? 'bg-[#EF4444] text-white'
+                : 'bg-zinc-900 text-zinc-400 hover:text-zinc-100 border border-zinc-800'
+            }`}
+          >
+            Auto-Key
+          </button>
+
+          {selectedObj &&
+            (selectedObj.category === 'camera' ||
+              selectedObj.category === 'light' ||
+              selectedObj.category === 'actor') && (
+              <button
+                onClick={handleQuickKeyframe}
+                title={`Drop keyframe for ${selectedObj.name} at current playhead`}
+                className="px-2 py-0.5 rounded text-[11px] font-semibold bg-[#FBBF24] hover:bg-amber-300 text-[#1A1305] flex items-center gap-1"
+              >
+                <KeyRound className="w-3 h-3" />
+                + Key {selectedObj.name}
+              </button>
+            )}
         </div>
 
         {/* Live Multi-Camera Switcher */}

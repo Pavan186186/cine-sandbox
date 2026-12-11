@@ -10,12 +10,15 @@ import {
   LightSceneObject,
   LocationPresetId,
   MarkSceneObject,
+  MoodPresetId,
   ObjectCategory,
   ObjectSubType,
   PropSceneObject,
+  SavedShot,
   SceneObject,
   SerializedScene,
   SetSceneObject,
+  ShotSizeId,
   TimelineState,
   TransformMode,
   Vec3,
@@ -24,6 +27,8 @@ import {
 } from '../types/scene';
 import { getDefaultStarterPreset, getLocationPreset } from '../utils/presets';
 import { evaluateSpline } from '../utils/spline';
+import { calculateOptics } from '../utils/optics';
+import { playSfx } from '../utils/sfx';
 
 const STORAGE_KEY = 'cinesandbox-autosave-v1';
 
@@ -66,8 +71,12 @@ const DEFAULT_UI: WorkspaceUIState = {
   showTimeline: false,
   show180Rule: false,
   showDofOverlay: true,
-  showElevationWidget: true,
+  showElevationWidget: false,
   autoTargetLock: true,
+  proMode: false,
+  soundEnabled: true,
+  measureMode: false,
+  autoKey: false,
   mapMode: 'studio',
   location: {
     lat: 34.0405,
@@ -97,6 +106,13 @@ function loadSavedState(): Partial<SerializedScene> | null {
 
 const saved = typeof window !== 'undefined' ? loadSavedState() : null;
 
+export interface HistorySnapshot {
+  objects: SceneObject[];
+  environment: EnvironmentState;
+  viewfinder: ViewfinderSettings;
+  keyframes: Keyframe[];
+}
+
 export interface SceneStoreState {
   objects: SceneObject[];
   selectedId: string | null;
@@ -107,6 +123,21 @@ export interface SceneStoreState {
   timeline: TimelineState;
   ui: WorkspaceUIState;
 
+  // Multi-Shot List & Real Location OSM occluder footprints
+  shots: SavedShot[];
+  osmBuildingPolygons: [number, number][][];
+  setOsmBuildingPolygons: (polys: [number, number][][]) => void;
+  saveShot: (name?: string, thumbnail?: string) => void;
+  loadShot: (shotId: string) => void;
+  deleteShot: (shotId: string) => void;
+
+  // Full Undo / Redo History
+  past: HistorySnapshot[];
+  future: HistorySnapshot[];
+  pushHistory: () => void;
+  undo: () => void;
+  redo: () => void;
+
   // Object actions
   selectObject: (id: string | null) => void;
   setActiveCamera: (id: string) => void;
@@ -114,6 +145,10 @@ export interface SceneStoreState {
   updateObject: <T extends SceneObject>(id: string, patch: Partial<T>) => void;
   removeObject: (id: string) => void;
   duplicateObject: (id: string) => void;
+
+  // Director quick helpers
+  applyMoodPreset: (mood: MoodPresetId) => void;
+  frameCameraShot: (cameraId: string, shotSize: ShotSizeId) => void;
 
   // Spline waypoint actions
   addWaypoint: (objectId: string, point: Vec3) => void;
@@ -221,26 +256,33 @@ function applyTimelineToObjects(
   return changed ? updated : objects;
 }
 
+let saveTimer: number | null = null;
+
 function saveToLocalStorage(state: SceneStoreState) {
-  try {
-    const payload: SerializedScene = {
-      version: 1,
-      shotName: state.ui.shotName,
-      objects: state.objects,
-      activeCameraId: state.activeCameraId,
-      environment: state.environment,
-      viewfinder: state.viewfinder,
-      timeline: {
-        duration: state.timeline.duration,
-        fps: state.timeline.fps,
-        keyframes: state.timeline.keyframes,
-        cameraCuts: state.timeline.cameraCuts,
-      },
-    };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-  } catch {
-    // ignore quota errors
-  }
+  if (typeof window === 'undefined') return;
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      const payload: SerializedScene = {
+        version: 1,
+        shotName: state.ui.shotName,
+        objects: state.objects,
+        activeCameraId: state.activeCameraId,
+        environment: state.environment,
+        viewfinder: state.viewfinder,
+        shots: state.shots,
+        timeline: {
+          duration: state.timeline.duration,
+          fps: state.timeline.fps,
+          keyframes: state.timeline.keyframes,
+          cameraCuts: state.timeline.cameraCuts,
+        },
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // ignore quota errors
+    }
+  }, 400);
 }
 
 export const useSceneStore = create<SceneStoreState>((set, get) => ({
@@ -257,6 +299,117 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
   ui: {
     ...DEFAULT_UI,
     shotName: saved?.shotName ?? DEFAULT_UI.shotName,
+  },
+  shots: saved?.shots ?? [],
+  osmBuildingPolygons: [],
+  past: [],
+  future: [],
+
+  setOsmBuildingPolygons: (polys) => set({ osmBuildingPolygons: polys }),
+
+  saveShot: (name, thumbnail) => {
+    const s = get();
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const nextLabel = name?.trim() || `SC01_${letters[s.shots.length % letters.length]}`;
+    const shot: SavedShot = {
+      id: nextId('shot'),
+      name: nextLabel,
+      objects: JSON.parse(JSON.stringify(s.objects)),
+      activeCameraId: s.activeCameraId,
+      environment: { ...s.environment },
+      viewfinder: { ...s.viewfinder },
+      thumbnail,
+    };
+    playSfx('shutter', s.ui.soundEnabled);
+    set((st) => ({
+      shots: [...st.shots, shot],
+      ui: { ...st.ui, shotName: nextLabel },
+    }));
+    saveToLocalStorage(get());
+  },
+
+  loadShot: (shotId) => {
+    const s = get();
+    const shot = s.shots.find((sh) => sh.id === shotId);
+    if (!shot) return;
+    s.pushHistory();
+    playSfx('tick', s.ui.soundEnabled);
+    set((st) => ({
+      objects: JSON.parse(JSON.stringify(shot.objects)),
+      activeCameraId: shot.activeCameraId,
+      selectedId: null,
+      environment: { ...shot.environment },
+      viewfinder: { ...shot.viewfinder },
+      ui: { ...st.ui, shotName: shot.name },
+    }));
+    saveToLocalStorage(get());
+  },
+
+  deleteShot: (shotId) => {
+    playSfx('delete', get().ui.soundEnabled);
+    set((st) => ({
+      shots: st.shots.filter((sh) => sh.id !== shotId),
+    }));
+    saveToLocalStorage(get());
+  },
+
+  pushHistory: () => {
+    set((state) => ({
+      past: [
+        ...state.past.slice(-39),
+        {
+          objects: JSON.parse(JSON.stringify(state.objects)),
+          environment: { ...state.environment },
+          viewfinder: { ...state.viewfinder },
+          keyframes: JSON.parse(JSON.stringify(state.timeline.keyframes)),
+        },
+      ],
+      future: [],
+    }));
+  },
+
+  undo: () => {
+    const state = get();
+    if (state.past.length === 0) return;
+    const prev = state.past[state.past.length - 1];
+    const currentSnap: HistorySnapshot = {
+      objects: JSON.parse(JSON.stringify(state.objects)),
+      environment: { ...state.environment },
+      viewfinder: { ...state.viewfinder },
+      keyframes: JSON.parse(JSON.stringify(state.timeline.keyframes)),
+    };
+    playSfx('undo', state.ui.soundEnabled);
+    set({
+      objects: prev.objects,
+      environment: prev.environment,
+      viewfinder: prev.viewfinder,
+      timeline: { ...state.timeline, keyframes: prev.keyframes },
+      past: state.past.slice(0, -1),
+      future: [currentSnap, ...state.future.slice(0, 39)],
+    });
+    saveToLocalStorage(get());
+  },
+
+  redo: () => {
+    const state = get();
+    if (state.future.length === 0) return;
+    const next = state.future[0];
+    const currentSnap: HistorySnapshot = {
+      objects: JSON.parse(JSON.stringify(state.objects)),
+      environment: { ...state.environment },
+      viewfinder: { ...state.viewfinder },
+      keyframes: JSON.parse(JSON.stringify(state.timeline.keyframes)),
+    };
+    playSfx('tick', state.ui.soundEnabled);
+    set({
+      objects: next.objects,
+      environment: next.environment,
+      viewfinder: next.viewfinder,
+      timeline: { ...state.timeline, keyframes: next.keyframes },
+      past: [...state.past.slice(-39), currentSnap],
+      future: state.future.slice(1),
+    });
+    saveToLocalStorage(get());
   },
 
   selectObject: (id) => set({ selectedId: id }),
@@ -433,6 +586,9 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
       };
     }
 
+    get().pushHistory();
+    playSfx('pop', get().ui.soundEnabled);
+
     set((s) => ({
       objects: [...s.objects, newObj],
       selectedId: newObj.id,
@@ -444,6 +600,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
   },
 
   updateObject: (id, patch) => {
+    const currentState = get();
     set((state) => ({
       objects: state.objects.map((obj) => {
         if (obj.id !== id) return obj;
@@ -463,10 +620,30 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
         return merged;
       }),
     }));
+
+    // Auto-Key support when Timeline is open and Auto-Key is active
+    if (currentState.ui.showTimeline && currentState.ui.autoKey) {
+      const p = patch as Record<string, unknown>;
+      if (typeof p.focusDistance === 'number') {
+        get().addKeyframe(id, 'focusDistance', p.focusDistance);
+      }
+      if (typeof p.dollyProgress === 'number') {
+        get().addKeyframe(id, 'dollyProgress', p.dollyProgress);
+      }
+      if (typeof p.pathProgress === 'number') {
+        get().addKeyframe(id, 'pathProgress', p.pathProgress);
+      }
+      if (typeof p.intensity === 'number') {
+        get().addKeyframe(id, 'intensity', p.intensity);
+      }
+    }
+
     saveToLocalStorage(get());
   },
 
   removeObject: (id) => {
+    get().pushHistory();
+    playSfx('delete', get().ui.soundEnabled);
     set((state) => {
       const remaining = state.objects.filter((o) => o.id !== id);
       const nextActiveCam =
@@ -495,6 +672,8 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
     const state = get();
     const orig = state.objects.find((o) => o.id === id);
     if (!orig) return;
+    state.pushHistory();
+    playSfx('pop', state.ui.soundEnabled);
     const copy: SceneObject = {
       ...JSON.parse(JSON.stringify(orig)),
       id: nextId(orig.category),
@@ -506,6 +685,201 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
       selectedId: copy.id,
     }));
     saveToLocalStorage(get());
+  },
+
+  applyMoodPreset: (mood) => {
+    const state = get();
+    state.pushHistory();
+    playSfx('tick', state.ui.soundEnabled);
+
+    const configs: Record<
+      MoodPresetId,
+      {
+        timeOfDay: number;
+        fogDensity: number;
+        ambientIntensity: number;
+        lut: ViewfinderSettings['lut'];
+        filmGrain: boolean;
+        lightKelvin: number;
+        neonRgb?: [string, string];
+      }
+    > = {
+      'golden-hour': {
+        timeOfDay: 17.6,
+        fogDensity: 0.022,
+        ambientIntensity: 0.34,
+        lut: 'warm-film',
+        filmGrain: false,
+        lightKelvin: 3000,
+      },
+      'film-noir': {
+        timeOfDay: 22.5,
+        fogDensity: 0.042,
+        ambientIntensity: 0.12,
+        lut: 'noir',
+        filmGrain: true,
+        lightKelvin: 5200,
+      },
+      'cyber-neon': {
+        timeOfDay: 23.2,
+        fogDensity: 0.048,
+        ambientIntensity: 0.14,
+        lut: 'teal-orange',
+        filmGrain: false,
+        lightKelvin: 5600,
+        neonRgb: ['#00e5ff', '#ff2a85'],
+      },
+      'warm-indie': {
+        timeOfDay: 16.4,
+        fogDensity: 0.018,
+        ambientIntensity: 0.38,
+        lut: 'warm-film',
+        filmGrain: true,
+        lightKelvin: 3400,
+      },
+      'daylight-doc': {
+        timeOfDay: 11.8,
+        fogDensity: 0.008,
+        ambientIntensity: 0.55,
+        lut: 'rec709',
+        filmGrain: false,
+        lightKelvin: 5600,
+      },
+    };
+
+    const cfg = configs[mood];
+    let lightIdx = 0;
+
+    set((s) => ({
+      environment: {
+        ...s.environment,
+        timeOfDay: cfg.timeOfDay,
+        fogDensity: cfg.fogDensity,
+        ambientIntensity: cfg.ambientIntensity,
+        skyEnabled: true,
+      },
+      viewfinder: {
+        ...s.viewfinder,
+        lut: cfg.lut,
+        filmGrain: cfg.filmGrain,
+      },
+      objects: s.objects.map((o) => {
+        if (o.category !== 'light') return o;
+        lightIdx += 1;
+        if (cfg.neonRgb) {
+          return {
+            ...o,
+            useRgbOverride: true,
+            rgbColor: cfg.neonRgb[(lightIdx - 1) % cfg.neonRgb.length],
+            intensity: Math.max(55, o.intensity),
+          };
+        }
+        return {
+          ...o,
+          useRgbOverride: false,
+          kelvin: cfg.lightKelvin,
+        };
+      }),
+    }));
+    saveToLocalStorage(get());
+  },
+
+  frameCameraShot: (cameraId, shotSize) => {
+    const state = get();
+    const cam = state.objects.find(
+      (o): o is CameraSceneObject => o.id === cameraId && o.category === 'camera'
+    );
+    if (!cam) return;
+
+    const actors = state.objects.filter(
+      (o): o is ActorSceneObject => o.category === 'actor' && o.visible
+    );
+    if (actors.length === 0) return;
+
+    state.pushHistory();
+    playSfx('shutter', state.ui.soundEnabled);
+
+    // Pick closest actor to camera
+    let target = actors[0];
+    let minD = Infinity;
+    for (const a of actors) {
+      const d = Math.hypot(a.position[0] - cam.position[0], a.position[2] - cam.position[2]);
+      if (d < minD) {
+        minD = d;
+        target = a;
+      }
+    }
+
+    const optics = calculateOptics(
+      cam.sensor,
+      cam.focalLength,
+      cam.tStop,
+      cam.focusDistance,
+      cam.anamorphic
+    );
+    const halfVFovRad = ((optics.vFovDeg / 2) * Math.PI) / 180;
+    const tanHalfV = Math.max(0.1, Math.tan(halfVFovRad));
+
+    // Desired vertical frame height at subject plane for each classic shot size
+    const frameHeightMap: Record<ShotSizeId, number> = {
+      CU: 0.62,
+      MS: 1.25,
+      WS: 2.8,
+      OTS: 1.15,
+    };
+    const desiredDist = Math.max(
+      1.1,
+      Math.min(18, frameHeightMap[shotSize] / (2 * tanHalfV))
+    );
+
+    // Direction from target actor toward current camera (or actor's front +Z if overlapping)
+    let dirX = cam.position[0] - target.position[0];
+    let dirZ = cam.position[2] - target.position[2];
+    const currLen = Math.hypot(dirX, dirZ);
+    if (currLen < 0.2) {
+      dirX = Math.sin(target.rotation[1]);
+      dirZ = Math.cos(target.rotation[1]);
+    } else {
+      dirX /= currLen;
+      dirZ /= currLen;
+    }
+
+    // For OTS, offset slightly to the side (or behind 2nd actor if present)
+    if (shotSize === 'OTS') {
+      if (actors.length >= 2) {
+        const other = actors.find((a) => a.id !== target.id) ?? actors[0];
+        const vx = other.position[0] - target.position[0];
+        const vz = other.position[2] - target.position[2];
+        const vLen = Math.hypot(vx, vz) || 1;
+        dirX = vx / vLen + (-vz / vLen) * 0.25;
+        dirZ = vz / vLen + (vx / vLen) * 0.25;
+        const nLen = Math.hypot(dirX, dirZ) || 1;
+        dirX /= nLen;
+        dirZ /= nLen;
+      } else {
+        const sideX = -dirZ;
+        const sideZ = dirX;
+        dirX = dirX * 0.88 + sideX * 0.45;
+        dirZ = dirZ * 0.88 + sideZ * 0.45;
+      }
+    }
+
+    const eyeY = target.height * 0.87;
+    const camY = shotSize === 'CU' ? eyeY : shotSize === 'WS' ? 1.5 : eyeY - 0.05;
+    const newX = Number((target.position[0] + dirX * desiredDist).toFixed(2));
+    const newZ = Number((target.position[2] + dirZ * desiredDist).toFixed(2));
+
+    // Aim camera directly at target actor's face (-Z forward in Three.js)
+    const toX = target.position[0] - newX;
+    const toZ = target.position[2] - newZ;
+    const yaw = Math.atan2(-toX, -toZ);
+    const pitch = Math.atan2(eyeY - camY, desiredDist);
+
+    state.updateObject<CameraSceneObject>(cam.id, {
+      position: [newX, Number(camY.toFixed(2)), newZ],
+      rotation: [Number(pitch.toFixed(3)), Number(yaw.toFixed(3)), 0],
+      focusDistance: Number(desiredDist.toFixed(2)),
+    });
   },
 
   addWaypoint: (objectId, point) => {
@@ -736,6 +1110,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
       activeCameraId: state.activeCameraId,
       environment: state.environment,
       viewfinder: state.viewfinder,
+      shots: state.shots,
       timeline: {
         duration: state.timeline.duration,
         fps: state.timeline.fps,
@@ -758,6 +1133,7 @@ export const useSceneStore = create<SceneStoreState>((set, get) => ({
         previousCameraId: null,
         environment: parsed.environment ?? state.environment,
         viewfinder: parsed.viewfinder ?? state.viewfinder,
+        shots: Array.isArray(parsed.shots) ? parsed.shots : state.shots,
         timeline: {
           ...DEFAULT_TIMELINE,
           ...(parsed.timeline ?? {}),

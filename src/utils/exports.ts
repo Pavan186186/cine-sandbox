@@ -1,10 +1,47 @@
 import {
+  AspectRatioId,
   CameraSceneObject,
+  FilmLutId,
   LightSceneObject,
   SceneObject,
+  ViewfinderSettings,
 } from '../types/scene';
-import { calculateOptics, formatDistance, SENSOR_PRESETS } from './optics';
+import { ASPECT_FORMATS, calculateOptics, formatDistance, SENSOR_PRESETS } from './optics';
 import { kelvinToHex } from './color';
+
+export function getLutCanvasFilter(lut: FilmLutId): string {
+  switch (lut) {
+    case 'noir':
+      return 'grayscale(100%) contrast(1.38) brightness(0.95)';
+    case 'teal-orange':
+      return 'contrast(1.18) saturate(1.28) hue-rotate(-8deg) sepia(0.14)';
+    case 'warm-film':
+      return 'sepia(0.28) contrast(1.08) saturate(1.15) brightness(1.02)';
+    default:
+      return 'none';
+  }
+}
+
+export function drawAspectMattes(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  aspectRatio: AspectRatioId
+) {
+  const fmt = ASPECT_FORMATS[aspectRatio] || ASPECT_FORMATS['16:9'];
+  const currentRatio = width / height;
+  ctx.fillStyle = '#000000';
+
+  if (fmt.ratio > currentRatio) {
+    const barH = Math.round(((1 - currentRatio / fmt.ratio) / 2) * height);
+    ctx.fillRect(0, 0, width, barH);
+    ctx.fillRect(0, height - barH, width, barH);
+  } else if (fmt.ratio < currentRatio) {
+    const barW = Math.round(((1 - fmt.ratio / currentRatio) / 2) * width);
+    ctx.fillRect(0, 0, barW, height);
+    ctx.fillRect(width - barW, 0, barW, height);
+  }
+}
 
 function triggerDownload(dataUrl: string, filename: string) {
   const link = document.createElement('a');
@@ -22,7 +59,8 @@ function triggerDownload(dataUrl: string, filename: string) {
 export function exportStoryboardPng(
   viewfinderCanvas: HTMLCanvasElement | null,
   camera: CameraSceneObject | null,
-  shotName: string
+  shotName: string,
+  viewfinder?: ViewfinderSettings
 ): boolean {
   if (!viewfinderCanvas) return false;
 
@@ -36,10 +74,19 @@ export function exportStoryboardPng(
   const ctx = out.getContext('2d');
   if (!ctx) return false;
 
-  // Draw viewfinder image
+  // Draw viewfinder image with active LUT baked in
   ctx.fillStyle = '#090a0d';
   ctx.fillRect(0, 0, out.width, out.height);
+  if (viewfinder && !viewfinder.falseColor) {
+    ctx.filter = getLutCanvasFilter(viewfinder.lut);
+  }
   ctx.drawImage(viewfinderCanvas, 0, 0, width, frameHeight);
+  ctx.filter = 'none';
+
+  // Bake Aspect Ratio Mattes directly onto the exported storyboard frame
+  if (viewfinder?.showMattes) {
+    drawAspectMattes(ctx, width, frameHeight, viewfinder.aspectRatio);
+  }
 
   // Draw bottom slate bar
   ctx.fillStyle = '#111318';
@@ -63,7 +110,7 @@ export function exportStoryboardPng(
   ctx.fillStyle = '#e4e4e7';
   ctx.font = '15px ui-monospace, SFMono-Regular, Menlo, monospace';
   const metaLine = camera && sensor && optics
-    ? `CAM: ${camera.name}   •   LENS: ${camera.focalLength}mm${camera.anamorphic > 1 ? ` (${camera.anamorphic}x ANA)` : ''}   •   T/${camera.tStop}   •   SENSOR: ${sensor.shortName}   •   FOCUS: ${formatDistance(camera.focusDistance)} (DOF ${formatDistance(optics.nearLimitM)}–${formatDistance(optics.farLimitM)})`
+    ? `CAM: ${camera.name} (${sensor.cameraBody})   •   LENS: ${camera.focalLength}mm${camera.anamorphic > 1 ? ` ${camera.anamorphic}x` : ''}   •   T/${camera.tStop}   •   FOCUS: ${formatDistance(camera.focusDistance)} (DOF ${formatDistance(optics.nearLimitM)}–${formatDistance(optics.farLimitM)})`
     : 'NO ACTIVE CAMERA';
   ctx.fillText(metaLine, 24, frameHeight + 58);
 

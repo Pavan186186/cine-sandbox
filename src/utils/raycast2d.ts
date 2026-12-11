@@ -12,8 +12,23 @@ export interface Segment2D {
  * - Solid walls (excluding wild walls; window-wall & door-wall leave real openings!)
  * - Negative Fill Flags (grip: neg-fill)
  */
-export function extractOccluderSegments(objects: SceneObject[]): Segment2D[] {
+export function extractOccluderSegments(
+  objects: SceneObject[],
+  extraPolygons?: [number, number][][]
+): Segment2D[] {
   const segments: Segment2D[] = [];
+
+  // Add real OSM building footprints as occluders in Real Location mode
+  if (extraPolygons && extraPolygons.length > 0) {
+    for (const poly of extraPolygons) {
+      if (poly.length < 3) continue;
+      for (let i = 0; i < poly.length; i++) {
+        const [x1, z1] = poly[i];
+        const [x2, z2] = poly[(i + 1) % poly.length];
+        segments.push({ x1, z1, x2, z2 });
+      }
+    }
+  }
 
   const pushLocalSegment = (
     cx: number,

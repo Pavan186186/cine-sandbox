@@ -19,7 +19,14 @@ export type ObjectSubType =
   | GripSubType
   | MarkSubType;
 
-export type SensorPresetId = 'full-frame' | 'super-35' | 'arri-65' | '16mm' | 'smartphone';
+export type SensorPresetId =
+  | 'imax-70'
+  | 'arri-65'
+  | 'red-vraptor'
+  | 'full-frame'
+  | 'super-35'
+  | '16mm'
+  | 'smartphone';
 
 export type ActorPose = 'standing' | 'sitting' | 'walking' | 'action';
 
@@ -27,7 +34,18 @@ export type CameraRigType = 'tripod' | 'handheld' | 'dolly';
 
 export type AnamorphicSqueeze = 1 | 1.33 | 2;
 
-export type AspectRatioId = '2.39:1' | '1.85:1' | '16:9' | '4:3' | '9:16';
+export type AspectRatioId =
+  | '1.43:1'
+  | '1.90:1'
+  | '2.39:1'
+  | '1.85:1'
+  | '16:9'
+  | '4:3'
+  | '9:16';
+
+export type MoodPresetId = 'golden-hour' | 'film-noir' | 'cyber-neon' | 'warm-indie' | 'daylight-doc';
+
+export type ShotSizeId = 'CU' | 'MS' | 'WS' | 'OTS';
 
 export type FilmLutId = 'rec709' | 'noir' | 'teal-orange' | 'warm-film';
 
@@ -202,6 +220,10 @@ export interface WorkspaceUIState {
   showDofOverlay: boolean;
   showElevationWidget: boolean;
   autoTargetLock: boolean;
+  proMode: boolean;
+  soundEnabled: boolean;
+  measureMode: boolean;
+  autoKey: boolean;
   mapMode: MapMode;
   location: LocationState;
   buildingSyncNonce: number;
@@ -212,6 +234,16 @@ export interface WorkspaceUIState {
 
 export type LocationPresetId = 'default' | 'soundstage' | 'interrogation' | 'night-alley';
 
+export interface SavedShot {
+  id: string;
+  name: string;
+  objects: SceneObject[];
+  activeCameraId: string | null;
+  environment: EnvironmentState;
+  viewfinder: ViewfinderSettings;
+  thumbnail?: string;
+}
+
 export interface SerializedScene {
   version: number;
   shotName: string;
@@ -219,6 +251,7 @@ export interface SerializedScene {
   activeCameraId: string | null;
   environment: EnvironmentState;
   viewfinder: ViewfinderSettings;
+  shots?: SavedShot[];
   timeline: {
     duration: number;
     fps: number;

@@ -1,7 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Minus, Crosshair, AlertTriangle, Magnet, Sun } from 'lucide-react';
+import { Plus, Minus, Crosshair, AlertTriangle, Magnet, Sun, Ruler } from 'lucide-react';
 import { useSceneStore } from '../../store/useSceneStore';
-import { calculateOptics, formatDistance, SENSOR_PRESETS } from '../../utils/optics';
+import {
+  calculateOptics,
+  formatDistance,
+  metersToFeetInches,
+  SENSOR_PRESETS,
+} from '../../utils/optics';
 import { getSunEnvironment, kelvinToHex } from '../../utils/color';
 import { sampleSplinePoints } from '../../utils/spline';
 import { evaluate180Rule } from '../../utils/smartChecks';
@@ -28,16 +33,21 @@ export const FloorPlan2D: React.FC = () => {
   const activeCameraId = useSceneStore((s) => s.activeCameraId);
   const previousCameraId = useSceneStore((s) => s.previousCameraId);
   const environment = useSceneStore((s) => s.environment);
+  const osmBuildingPolygons = useSceneStore((s) => s.osmBuildingPolygons);
   const ui = useSceneStore((s) => s.ui);
 
   const selectObject = useSceneStore((s) => s.selectObject);
   const spawnObject = useSceneStore((s) => s.spawnObject);
   const updateObject = useSceneStore((s) => s.updateObject);
   const removeObject = useSceneStore((s) => s.removeObject);
+  const duplicateObject = useSceneStore((s) => s.duplicateObject);
   const toggleGridSnap = useSceneStore((s) => s.toggleGridSnap);
   const addWaypoint = useSceneStore((s) => s.addWaypoint);
   const updateWaypoint = useSceneStore((s) => s.updateWaypoint);
   const updateUI = useSceneStore((s) => s.updateUI);
+  const pushHistory = useSceneStore((s) => s.pushHistory);
+  const undo = useSceneStore((s) => s.undo);
+  const redo = useSceneStore((s) => s.redo);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const satMapRef = useRef<SatelliteMapHandle | null>(null);
@@ -63,6 +73,14 @@ export const FloorPlan2D: React.FC = () => {
   const [spaceHeld, setSpaceHeld] = useState(false);
   const [dragState, setDragState] = useState<DragState>(null);
   const [ghostWorld, setGhostWorld] = useState<{ x: number; z: number } | null>(null);
+  const [measureLine, setMeasureLine] = useState<{
+    x1: number;
+    z1: number;
+    x2: number;
+    z2: number;
+  } | null>(null);
+  const [measuring, setMeasuring] = useState(false);
+  const touchRef = useRef<{ dist: number; cx: number; cy: number } | null>(null);
 
   const handleSatSync = useCallback((sync: SatelliteViewSync) => {
     setSatSync(sync);
@@ -83,13 +101,36 @@ export const FloorPlan2D: React.FC = () => {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTyping(e.target)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        if (selectedId) {
+          e.preventDefault();
+          duplicateObject(selectedId);
+        }
+        return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
         setSpaceHeld(true);
       } else if (e.key.toLowerCase() === 'g') {
         toggleGridSnap();
+      } else if (e.key.toLowerCase() === 'm') {
+        updateUI({ measureMode: !ui.measureMode, placementTool: null });
       } else if (e.key === 'Escape') {
-        if (ui.placementTool) updateUI({ placementTool: null });
+        if (ui.measureMode) {
+          updateUI({ measureMode: false });
+          setMeasureLine(null);
+        } else if (ui.placementTool) updateUI({ placementTool: null });
         else if (ui.pathEditObjectId) updateUI({ pathEditObjectId: null });
         else selectObject(null);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -114,10 +155,13 @@ export const FloorPlan2D: React.FC = () => {
     selectedId,
     ui.placementTool,
     ui.pathEditObjectId,
+    ui.measureMode,
     removeObject,
     selectObject,
     toggleGridSnap,
     updateUI,
+    undo,
+    redo,
   ]);
 
   const rule180 = useMemo(
@@ -133,7 +177,10 @@ export const FloorPlan2D: React.FC = () => {
     [isSatellite, environment.timeOfDay, satSync.centerLat, satSync.centerLng]
   );
 
-  const occluderSegments = useMemo(() => extractOccluderSegments(objects), [objects]);
+  const occluderSegments = useMemo(
+    () => extractOccluderSegments(objects, isSatellite ? osmBuildingPolygons : undefined),
+    [objects, isSatellite, osmBuildingPolygons]
+  );
   const lightPolygons = useMemo(() => {
     const lights = objects.filter((o): o is LightSceneObject => o.category === 'light' && o.visible);
     return lights.map((light) => ({
@@ -185,6 +232,15 @@ export const FloorPlan2D: React.FC = () => {
       return;
     }
 
+    // Tape Measure Tool drag start
+    if (ui.measureMode && e.button === 0) {
+      const world = clientToWorld(e.clientX, e.clientY);
+      e.currentTarget.setPointerCapture(e.pointerId);
+      setMeasureLine({ x1: world.x, z1: world.z, x2: world.x, z2: world.z });
+      setMeasuring(true);
+      return;
+    }
+
     // Placement mode drop on left-click
     if (ui.placementTool && e.button === 0) {
       const world = clientToWorld(e.clientX, e.clientY);
@@ -223,6 +279,7 @@ export const FloorPlan2D: React.FC = () => {
     }
 
     selectObject(obj.id);
+    pushHistory();
     const world = clientToWorld(e.clientX, e.clientY);
     svgRef.current?.setPointerCapture(e.pointerId);
     setDragState({
@@ -235,18 +292,21 @@ export const FloorPlan2D: React.FC = () => {
 
   const handleAimPointerDown = (e: React.PointerEvent, id: string, forwardSign: 1 | -1) => {
     e.stopPropagation();
+    pushHistory();
     svgRef.current?.setPointerCapture(e.pointerId);
     setDragState({ type: 'aim', id, forwardSign });
   };
 
   const handleFovPointerDown = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
+    pushHistory();
     svgRef.current?.setPointerCapture(e.pointerId);
     setDragState({ type: 'fov', id });
   };
 
   const handleFocusPointerDown = (e: React.PointerEvent, id: string) => {
     e.stopPropagation();
+    pushHistory();
     svgRef.current?.setPointerCapture(e.pointerId);
     setDragState({ type: 'focus', id });
   };
@@ -258,6 +318,12 @@ export const FloorPlan2D: React.FC = () => {
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (measuring && measureLine) {
+      const w = clientToWorld(e.clientX, e.clientY);
+      setMeasureLine((prev) => (prev ? { ...prev, x2: w.x, z2: w.z } : null));
+      return;
+    }
+
     if (ui.placementTool) {
       const w = clientToWorld(e.clientX, e.clientY);
       setGhostWorld({ x: snapVal(w.x), z: snapVal(w.z) });
@@ -352,7 +418,10 @@ export const FloorPlan2D: React.FC = () => {
     }
   };
 
-  const handlePointerUp = () => setDragState(null);
+  const handlePointerUp = () => {
+    setDragState(null);
+    setMeasuring(false);
+  };
 
   const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault();
@@ -362,6 +431,47 @@ export const FloorPlan2D: React.FC = () => {
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
       setStudioZoom((z) => Math.max(16, Math.min(130, z * factor)));
     }
+  };
+
+  // iPad / Touch Pinch-to-Zoom & Two-Finger Pan
+  const handleTouchStart = (e: React.TouchEvent<SVGSVGElement>) => {
+    if (e.touches.length === 2) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      touchRef.current = {
+        dist: Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY),
+        cx: (t0.clientX + t1.clientX) / 2,
+        cy: (t0.clientY + t1.clientY) / 2,
+      };
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<SVGSVGElement>) => {
+    if (e.touches.length === 2 && touchRef.current) {
+      const t0 = e.touches[0];
+      const t1 = e.touches[1];
+      const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+      const cx = (t0.clientX + t1.clientX) / 2;
+      const cy = (t0.clientY + t1.clientY) / 2;
+      const dx = cx - touchRef.current.cx;
+      const dy = cy - touchRef.current.cy;
+      const scale = dist / Math.max(10, touchRef.current.dist);
+
+      if (isSatellite) {
+        satMapRef.current?.panBy(dx, dy);
+        if (Math.abs(scale - 1) > 0.04) {
+          satMapRef.current?.zoomBy(scale > 1 ? 0.25 : -0.25);
+        }
+      } else {
+        setStudioPan((p) => ({ x: p.x + dx, y: p.y + dy }));
+        setStudioZoom((z) => Math.max(16, Math.min(130, z * scale)));
+      }
+      touchRef.current = { dist, cx, cy };
+    }
+  };
+
+  const handleTouchEnd = () => {
+    touchRef.current = null;
   };
 
   const sortedObjects = useMemo(() => {
@@ -664,10 +774,12 @@ export const FloorPlan2D: React.FC = () => {
         </div>
       )}
 
-      {/* 180-Degree Rule Warning Banner */}
+      {/* 180-Degree Rule Warning Banner (anchored right to never collide with Quick Start) */}
       {ui.show180Rule && rule180.active && rule180.warningMessage && (
         <div
-          className={`absolute top-16 left-4 z-20 max-w-sm px-3 py-2 rounded-md border text-[11px] flex items-center gap-2 backdrop-blur-md shadow-xl ${
+          className={`absolute ${
+            isSatellite ? 'top-28' : 'top-16'
+          } right-4 z-20 max-w-sm px-3 py-2 rounded-lg border text-[11px] flex items-center gap-2 backdrop-blur-md shadow-xl ${
             rule180.crossedLine
               ? 'bg-[#2a1215]/95 border-[#E5484D] text-red-200'
               : 'bg-[#241e12]/95 border-[#F5B82E]/70 text-amber-200'
@@ -752,6 +864,21 @@ export const FloorPlan2D: React.FC = () => {
         >
           <Magnet className="w-3.5 h-3.5" />
         </button>
+        <button
+          onClick={() => {
+            const next = !ui.measureMode;
+            updateUI({ measureMode: next, placementTool: null });
+            if (!next) setMeasureLine(null);
+          }}
+          title="Tape Measure Tool (M) — drag between any 2 points"
+          className={`w-7 h-7 flex items-center justify-center rounded ${
+            ui.measureMode
+              ? 'bg-[#FBBF24] text-[#131417]'
+              : 'text-[#8B919E] hover:text-[#F3F4F6] hover:bg-[#2D3039]'
+          }`}
+        >
+          <Ruler className="w-3.5 h-3.5" />
+        </button>
       </div>
 
       {/* Bottom-Left Subtle Scale Bar */}
@@ -781,6 +908,9 @@ export const FloorPlan2D: React.FC = () => {
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onWheel={handleWheel}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
       >
         <defs>
           {/* Matte Studio Blueprint Grid */}
@@ -1322,6 +1452,60 @@ export const FloorPlan2D: React.FC = () => {
                   </g>
                 );
               })}
+
+            {/* Tape Measure Dimension Line */}
+            {measureLine && (() => {
+              const x1 = measureLine.x1 * zoom;
+              const y1 = measureLine.z1 * zoom;
+              const x2 = measureLine.x2 * zoom;
+              const y2 = measureLine.z2 * zoom;
+              const distM = Math.hypot(
+                measureLine.x2 - measureLine.x1,
+                measureLine.z2 - measureLine.z1
+              );
+              const mx = (x1 + x2) / 2;
+              const my = (y1 + y2) / 2;
+              return (
+                <g pointerEvents="none">
+                  <line
+                    x1={x1}
+                    y1={y1}
+                    x2={x2}
+                    y2={y2}
+                    stroke="#FBBF24"
+                    strokeWidth={2}
+                    strokeDasharray="6 4"
+                  />
+                  <circle cx={x1} cy={y1} r={4} fill="#FBBF24" stroke="#131417" strokeWidth={1.5} />
+                  <circle cx={x2} cy={y2} r={4} fill="#FBBF24" stroke="#131417" strokeWidth={1.5} />
+                  {distM > 0.05 && (
+                    <g transform={`translate(${mx}, ${my - 14})`}>
+                      <rect
+                        x={-54}
+                        y={-10}
+                        width={108}
+                        height={20}
+                        rx={5}
+                        fill="#1C1E26"
+                        stroke="#FBBF24"
+                        strokeWidth={1.4}
+                      />
+                      <text
+                        x={0}
+                        y={3.5}
+                        textAnchor="middle"
+                        fill="#FBBF24"
+                        fontSize={10}
+                        fontFamily="ui-monospace, monospace"
+                        fontWeight="700"
+                      >
+                        {distM.toFixed(1)}m · {metersToFeetInches(distM)}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })()}
 
             {/* Translucent Placement Ghost following cursor */}
             {ui.placementTool && ghostWorld && (

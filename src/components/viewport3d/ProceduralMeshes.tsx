@@ -369,31 +369,41 @@ const ActorMesh: React.FC<{ obj: ActorSceneObject }> = ({ obj }) => {
     <group scale={[heightScale, heightScale, heightScale]}>
       {/* Pelvis */}
       <mesh position={[0, hipY, 0]} castShadow receiveShadow>
-        <boxGeometry args={[0.34, 0.16, 0.2]} />
+        <capsuleGeometry args={[0.13, 0.14, 6, 12]} />
         <meshStandardMaterial color={obj.pantsColor} roughness={0.78} />
       </mesh>
 
       {/* Upper body */}
       <group position={[0, hipY + 0.08, 0]} rotation={[torsoTilt, 0, 0]}>
-        {/* Torso */}
+        {/* Sculpted Torso */}
         <mesh position={[0, 0.27, 0]} castShadow receiveShadow>
-          <boxGeometry args={[0.4, 0.5, 0.22]} />
+          <capsuleGeometry args={[0.16, 0.28, 8, 14]} />
+          <meshStandardMaterial color={obj.shirtColor} roughness={0.72} />
+        </mesh>
+        {/* Rounded Shoulder Cap */}
+        <mesh position={[0, 0.44, 0]} rotation={[0, 0, Math.PI / 2]} castShadow>
+          <capsuleGeometry args={[0.085, 0.34, 6, 12]} />
           <meshStandardMaterial color={obj.shirtColor} roughness={0.72} />
         </mesh>
         {/* Neck */}
         <mesh position={[0, 0.56, 0]} castShadow>
-          <cylinderGeometry args={[0.055, 0.06, 0.1, 10]} />
+          <cylinderGeometry args={[0.052, 0.06, 0.1, 12]} />
           <meshStandardMaterial color="#d8b498" roughness={0.65} />
         </mesh>
         {/* Head */}
         <mesh position={[0, 0.72, 0]} castShadow receiveShadow>
-          <sphereGeometry args={[0.125, 16, 16]} />
+          <sphereGeometry args={[0.125, 20, 20]} />
           <meshStandardMaterial color="#e0be9f" roughness={0.62} />
         </mesh>
-        {/* Subtle nose/visor indicator so actor facing direction (+Z) is unmistakable */}
-        <mesh position={[0, 0.72, 0.12]}>
-          <boxGeometry args={[0.06, 0.03, 0.04]} />
-          <meshStandardMaterial color="#272b36" roughness={0.4} />
+        {/* Sculpted Hair Cap */}
+        <mesh position={[0, 0.76, -0.02]} castShadow>
+          <sphereGeometry args={[0.126, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.58]} />
+          <meshStandardMaterial color="#231c18" roughness={0.85} />
+        </mesh>
+        {/* Subtle Eyeline Glasses/Brow */}
+        <mesh position={[0, 0.73, 0.115]}>
+          <boxGeometry args={[0.11, 0.022, 0.03]} />
+          <meshStandardMaterial color="#1f232b" roughness={0.3} metalness={0.5} />
         </mesh>
 
         {/* Left Arm */}

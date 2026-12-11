@@ -30,6 +30,7 @@ export const ElevationWidget: React.FC = () => {
   const autoTargetLock = useSceneStore((s) => s.ui.autoTargetLock);
   const updateObject = useSceneStore((s) => s.updateObject);
   const updateUI = useSceneStore((s) => s.updateUI);
+  const pushHistory = useSceneStore((s) => s.pushHistory);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [dragMode, setDragMode] = useState<'height' | 'tilt' | null>(null);
@@ -262,6 +263,7 @@ export const ElevationWidget: React.FC = () => {
           className="cursor-ns-resize"
           onPointerDown={(e) => {
             e.stopPropagation();
+            pushHistory();
             svgRef.current?.setPointerCapture(e.pointerId);
             setDragMode('tilt');
           }}
@@ -276,6 +278,7 @@ export const ElevationWidget: React.FC = () => {
           className="cursor-ns-resize"
           onPointerDown={(e) => {
             e.stopPropagation();
+            pushHistory();
             svgRef.current?.setPointerCapture(e.pointerId);
             setDragMode('height');
           }}

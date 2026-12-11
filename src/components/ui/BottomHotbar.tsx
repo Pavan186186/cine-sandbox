@@ -8,6 +8,7 @@ import {
   Armchair,
 } from 'lucide-react';
 import { useSceneStore } from '../../store/useSceneStore';
+import { playSfx } from '../../utils/sfx';
 import { ObjectCategory, ObjectSubType } from '../../types/scene';
 
 interface SlotDef {
@@ -15,6 +16,7 @@ interface SlotDef {
   label: string;
   category: ObjectCategory;
   defaultSubType: ObjectSubType;
+  accent: string;
   icon: React.ReactNode;
   variants?: { label: string; category: ObjectCategory; subType: ObjectSubType }[];
 }
@@ -22,53 +24,58 @@ interface SlotDef {
 const SLOTS: SlotDef[] = [
   {
     slot: 1,
-    label: 'ACTOR',
+    label: 'Actor',
     category: 'actor',
     defaultSubType: 'mannequin',
+    accent: '#10B981',
     icon: <User className="w-4 h-4" />,
   },
   {
     slot: 2,
-    label: 'CAM',
+    label: 'Camera',
     category: 'camera',
     defaultSubType: 'cinema-camera',
+    accent: '#38BDF8',
     icon: <Video className="w-4 h-4" />,
   },
   {
     slot: 3,
-    label: 'LIGHT',
+    label: 'Light',
     category: 'light',
     defaultSubType: 'fresnel',
+    accent: '#F97316',
     icon: <Sun className="w-4 h-4" />,
     variants: [
-      { label: 'Fresnel', category: 'light', subType: 'fresnel' },
+      { label: 'Spotlight', category: 'light', subType: 'fresnel' },
       { label: 'LED Panel', category: 'light', subType: 'led-panel' },
-      { label: 'Practical', category: 'light', subType: 'practical' },
-      { label: 'RGB Tube', category: 'light', subType: 'rgb-tube' },
+      { label: 'Lamp Bulb', category: 'light', subType: 'practical' },
+      { label: 'Neon Tube', category: 'light', subType: 'rgb-tube' },
     ],
   },
   {
     slot: 4,
-    label: 'WALL',
+    label: 'Wall',
     category: 'set',
     defaultSubType: 'wall',
+    accent: '#F43F5E',
     icon: <Square className="w-4 h-4" />,
     variants: [
-      { label: 'Wall', category: 'set', subType: 'wall' },
+      { label: 'Solid Wall', category: 'set', subType: 'wall' },
       { label: 'Window', category: 'set', subType: 'window-wall' },
-      { label: 'Door', category: 'set', subType: 'door-wall' },
+      { label: 'Doorway', category: 'set', subType: 'door-wall' },
       { label: 'Floor', category: 'set', subType: 'floor' },
       { label: 'Stairs', category: 'set', subType: 'stairs' },
     ],
   },
   {
     slot: 5,
-    label: 'GRIP',
+    label: 'Grip',
     category: 'grip',
     defaultSubType: 'neg-fill',
+    accent: '#A855F7',
     icon: <Flag className="w-4 h-4" />,
     variants: [
-      { label: 'Neg Fill', category: 'grip', subType: 'neg-fill' },
+      { label: 'Black Flag', category: 'grip', subType: 'neg-fill' },
       { label: 'Bounce', category: 'grip', subType: 'bounce-board' },
       { label: 'Silk', category: 'grip', subType: 'diffusion-silk' },
       { label: 'Tape Mark', category: 'mark', subType: 'tape-mark' },
@@ -76,9 +83,10 @@ const SLOTS: SlotDef[] = [
   },
   {
     slot: 6,
-    label: 'PROP',
+    label: 'Prop',
     category: 'prop',
     defaultSubType: 'table',
+    accent: '#14B8A6',
     icon: <Armchair className="w-4 h-4" />,
     variants: [
       { label: 'Table', category: 'prop', subType: 'table' },
@@ -93,14 +101,17 @@ const SLOTS: SlotDef[] = [
 
 export const BottomHotbar: React.FC = () => {
   const placementTool = useSceneStore((s) => s.ui.placementTool);
+  const soundEnabled = useSceneStore((s) => s.ui.soundEnabled);
   const updateUI = useSceneStore((s) => s.updateUI);
 
   const activateSlot = (def: SlotDef) => {
+    playSfx('tick', soundEnabled);
     if (placementTool && placementTool.slot === def.slot) {
       updateUI({ placementTool: null });
       return;
     }
     updateUI({
+      measureMode: false,
       placementTool: {
         slot: def.slot,
         category: def.category,
@@ -110,7 +121,6 @@ export const BottomHotbar: React.FC = () => {
     });
   };
 
-  // Keyboard shortcuts 1–6 to enter placement mode
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -123,6 +133,7 @@ export const BottomHotbar: React.FC = () => {
       ) {
         return;
       }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       const num = parseInt(e.key, 10);
       if (num >= 1 && num <= 6) {
         const def = SLOTS[num - 1];
@@ -131,7 +142,7 @@ export const BottomHotbar: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [placementTool]);
+  }, [placementTool, soundEnabled]);
 
   const activeSlotDef = placementTool
     ? SLOTS.find((s) => s.slot === placementTool.slot)
@@ -139,16 +150,17 @@ export const BottomHotbar: React.FC = () => {
 
   return (
     <div className="flex flex-col items-center gap-2 pointer-events-none">
-      {/* Sub-variant quick selector when a multi-variant slot is armed */}
+      {/* Colorful Sub-Variant Quick Tray */}
       {activeSlotDef?.variants && placementTool && (
-        <div className="pointer-events-auto flex items-center gap-1 px-1.5 py-1 rounded-lg bg-[#1B1D22]/95 backdrop-blur-md border border-[#2D3039] shadow-2xl">
+        <div className="pointer-events-auto flex items-center gap-1 px-2 py-1.5 rounded-xl bg-[#1C1E26]/95 backdrop-blur-md border border-[#323646] shadow-2xl">
           {activeSlotDef.variants.map((v) => {
             const isCurrent =
               placementTool.category === v.category && placementTool.subType === v.subType;
             return (
               <button
                 key={`${v.category}-${v.subType}`}
-                onClick={() =>
+                onClick={() => {
+                  playSfx('tick', soundEnabled);
                   updateUI({
                     placementTool: {
                       slot: activeSlotDef.slot,
@@ -156,12 +168,13 @@ export const BottomHotbar: React.FC = () => {
                       subType: v.subType,
                       label: v.label,
                     },
-                  })
-                }
-                className={`px-2.5 py-1 rounded text-[10px] font-medium uppercase tracking-wider transition-colors ${
+                  });
+                }}
+                style={isCurrent ? { backgroundColor: activeSlotDef.accent } : undefined}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
                   isCurrent
-                    ? 'bg-[#F5B82E] text-[#131417] font-bold'
-                    : 'text-[#8B919E] hover:text-[#F3F4F6] hover:bg-[#2D3039]'
+                    ? 'text-[#0B0D12] shadow-sm'
+                    : 'text-[#D1D5DB] hover:bg-[#2A2E3B]'
                 }`}
               >
                 {v.label}
@@ -171,8 +184,8 @@ export const BottomHotbar: React.FC = () => {
         </div>
       )}
 
-      {/* Numbered 1–6 Matte Studio Hardware Hotbar */}
-      <div className="pointer-events-auto flex items-center gap-1 p-1.5 rounded-xl bg-[#1B1D22]/95 backdrop-blur-md border border-[#2D3039] shadow-2xl">
+      {/* Tactile Color-Coded 1–6 Hotbar */}
+      <div className="pointer-events-auto flex items-center gap-1.5 p-1.5 rounded-2xl bg-[#1C1E26]/95 backdrop-blur-md border border-[#323646] border-b-2 border-b-[#0E1015] shadow-2xl">
         {SLOTS.map((def) => {
           const isArmed = placementTool?.slot === def.slot;
           return (
@@ -180,19 +193,29 @@ export const BottomHotbar: React.FC = () => {
               key={def.slot}
               onClick={() => activateSlot(def)}
               title={`Press ${def.slot} to place ${def.label}`}
-              className={`relative flex flex-col items-center justify-center w-14 h-12 rounded-lg border transition-all ${
+              style={{
+                borderColor: isArmed ? def.accent : undefined,
+                boxShadow: isArmed ? `0 0 14px ${def.accent}44` : undefined,
+              }}
+              className={`relative flex flex-col items-center justify-center w-14 h-12 rounded-xl border border-b-2 active:translate-y-[1px] transition-all overflow-hidden ${
                 isArmed
-                  ? 'bg-[#F5B82E]/15 border-[#F5B82E] text-[#F5B82E]'
-                  : 'bg-[#131417]/80 border-[#2D3039] text-[#8B919E] hover:text-[#F3F4F6] hover:border-[#4B5060]'
+                  ? 'bg-[#262936] text-white'
+                  : 'bg-[#15171E] border-[#2E3240] border-b-[#0D0F14] text-[#D1D5DB] hover:bg-[#222531] hover:text-white'
               }`}
             >
-              <span className="absolute top-1 left-1.5 text-[9px] font-mono tabular-nums opacity-70">
+              <span className="absolute top-1 left-1.5 text-[9px] font-mono font-bold opacity-60">
                 {def.slot}
               </span>
-              {def.icon}
-              <span className="text-[9px] font-semibold tracking-wider mt-0.5">
-                {def.label}
-              </span>
+              <span style={{ color: def.accent }}>{def.icon}</span>
+              <span className="text-[10px] font-semibold mt-0.5">{def.label}</span>
+              {/* Color-coded department stripe along bottom edge */}
+              <span
+                className="absolute bottom-0 left-2 right-2 h-[3px] rounded-t-full transition-opacity"
+                style={{
+                  backgroundColor: def.accent,
+                  opacity: isArmed ? 1 : 0.45,
+                }}
+              />
             </button>
           );
         })}
